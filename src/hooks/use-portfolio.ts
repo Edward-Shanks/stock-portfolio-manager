@@ -1,0 +1,174 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import type {
+  AppSettings,
+  BuyCalcResponse,
+  Holding,
+  ImportPreviewResponse,
+  PortfolioSummary,
+  Recommendation,
+  SellCalcResponse,
+  Watchlist,
+} from "@/types";
+import { useUIStore } from "@/store/ui-store";
+
+export function usePortfolioSummary() {
+  return useQuery({
+    queryKey: ["portfolio-summary"],
+    queryFn: () => api.get<PortfolioSummary>("/portfolio/summary"),
+    refetchInterval: 60_000,
+  });
+}
+
+export function useHoldings(params?: {
+  q?: string;
+  status?: string | null;
+  sector?: string | null;
+}) {
+  const search = new URLSearchParams();
+  if (params?.q) search.set("q", params.q);
+  if (params?.status) search.set("status", params.status);
+  if (params?.sector) search.set("sector", params.sector);
+  const qs = search.toString();
+  return useQuery({
+    queryKey: ["holdings", params],
+    queryFn: () => api.get<Holding[]>(`/holdings${qs ? `?${qs}` : ""}`),
+  });
+}
+
+export function useRecommendations() {
+  return useQuery({
+    queryKey: ["recommendations"],
+    queryFn: () => api.get<Recommendation[]>("/recommendations"),
+  });
+}
+
+export function useSettings() {
+  return useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api.get<AppSettings>("/settings"),
+  });
+}
+
+export function useUpdateSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<AppSettings>) => api.patch<AppSettings>("/settings", body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["settings"] }),
+  });
+}
+
+export function useRefreshPrices() {
+  const qc = useQueryClient();
+  const setLast = useUIStore((s) => s.setLastRefreshed);
+  return useMutation({
+    mutationFn: () => api.post<{ updated: number; failed: number }>("/prices/refresh"),
+    onSuccess: () => {
+      setLast(new Date().toISOString());
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+      qc.invalidateQueries({ queryKey: ["recommendations"] });
+    },
+  });
+}
+
+export function useWatchlists() {
+  return useQuery({
+    queryKey: ["watchlists"],
+    queryFn: () => api.get<Watchlist[]>("/watchlist"),
+  });
+}
+
+export function useReports() {
+  return useQuery({
+    queryKey: ["reports"],
+    queryFn: () => api.get<Record<string, unknown>>("/reports"),
+  });
+}
+
+export function useBuyCalc() {
+  return useMutation({
+    mutationFn: (body: Record<string, number | boolean | null>) =>
+      api.post<BuyCalcResponse>("/calculate/buy", body),
+  });
+}
+
+export function useSellCalc() {
+  return useMutation({
+    mutationFn: (body: Record<string, number | boolean | null>) =>
+      api.post<SellCalcResponse>("/calculate/sell", body),
+  });
+}
+
+export function usePreviewHoldings() {
+  return useMutation({
+    mutationFn: (file: File) =>
+      api.upload<ImportPreviewResponse>("/import/holdings/preview", file),
+  });
+}
+
+export function useImportHoldings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (rows: unknown[]) => {
+      const form = new FormData();
+      form.append("rows_json", JSON.stringify(rows));
+      form.append("merge_duplicates", "true");
+      return api.post<{ success: number; failed: number }>("/import/holdings", form);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+    },
+  });
+}
+
+export function useImportMaster() {
+  return useMutation({
+    mutationFn: (file: File) =>
+      api.upload<{ success: number; failed: number; total: number }>("/import/master", file),
+  });
+}
+
+export function useUpdateHolding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Partial<Holding> }) =>
+      api.patch<Holding>(`/holdings/${id}`, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["holdings"] }),
+  });
+}
+
+export function useDeleteHolding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/holdings/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+    },
+  });
+}
+
+export function useDeletePortfolioData() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.delete<{
+        ok: boolean;
+        deleted_holdings: number;
+        deleted_recommendations: number;
+        deleted_watchlist_items: number;
+      }>("/portfolio/data"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+      qc.invalidateQueries({ queryKey: ["recommendations"] });
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["reports"] });
+      qc.invalidateQueries({ queryKey: ["settings"] });
+    },
+  });
+}

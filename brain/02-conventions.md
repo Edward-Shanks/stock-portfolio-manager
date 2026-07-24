@@ -1,0 +1,11 @@
+# Conventions
+
+- Currency display: INR with Indian grouping (`en-IN`).
+- Prices: 2 decimal places by default (settings override).
+- Status badge colors: SELL_NOW=red, WATCH=orange, HOLD=blue, ACCUMULATE=green, AVOID_ADDING=gray, REVIEW=amber, UNAVAILABLE=muted.
+- Financial green/red for gains/losses (not purple themes).
+- Dark mode default; theme toggle in settings + header.
+- No auth. Local-only single user.
+- Backend CORS open for localhost:3000.
+- Price cache TTL default 25 seconds.
+- Never delete `/brain`.

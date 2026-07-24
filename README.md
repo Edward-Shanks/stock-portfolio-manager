@@ -1,36 +1,85 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Stock Watcher
 
-## Getting Started
+Premium **local-first** Indian equity portfolio decision-support dashboard.
 
-First, run the development server:
+Not a trading app — no order execution. Single user. SQLite on disk.
+
+## Stack
+
+- **Frontend:** Next.js 16, TypeScript, Tailwind CSS 4, TanStack Query/Table, Zustand, Recharts, Framer Motion
+- **Backend:** FastAPI, SQLAlchemy, SQLite, yfinance, mfapi.in
+- **Schema mirror:** `prisma/schema.prisma`
+
+## Quick start
+
+### 1. Backend
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# from repo root (Windows)
+backend\.venv\Scripts\pip.exe install -r backend\requirements.txt
+npm run backend
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+API: http://127.0.0.1:8000  
+Docs: http://127.0.0.1:8000/docs
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 2. Frontend
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm install
+npm run dev
+```
 
-## Learn More
+App: http://localhost:3000
 
-To learn more about Next.js, take a look at the following resources:
+### 3. First-time data
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. Open **Import**
+2. Upload `public/samples/nse-master-sample.csv`
+3. Upload `public/samples/holdings-sample.csv` → preview → import
+4. Click **Refresh Prices** in the header
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Features
 
-## Deploy on Vercel
+| Area | What you get |
+|------|----------------|
+| Dashboard | KPI cards, sector/asset charts, top movers |
+| Holdings | Card + dense table (sort/filter/column visibility/CSV) |
+| Recommendations | SELL_NOW / WATCH / HOLD / ACCUMULATE / … with reasoning |
+| Calculators | Buy-more avg-down & sell + tax estimate |
+| Import | Master + holdings CSV with ISIN matching |
+| Reports | CSV / Excel / PDF export |
+| Watchlist | Track tickers outside portfolio |
+| Settings | Target %, stop loss, dip %, cache TTL, cash |
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Architecture
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+Next.js :3000  →  FastAPI :8000  →  SQLite (data/stock_watcher.db)
+                      ↓
+                 yfinance (.NS → .BO) + mfapi.in
+                      ↓
+              RecommendationEngine (25s price cache)
+```
+
+## API map
+
+- `POST /import/master`
+- `POST /import/holdings/preview`
+- `POST /import/holdings`
+- `GET /holdings` · `PATCH /holdings/:id` · `DELETE /holdings/:id`
+- `GET /prices` · `POST /prices/refresh`
+- `GET /recommendations`
+- `POST /calculate/buy` · `POST /calculate/sell`
+- `GET /portfolio/summary`
+- `GET /reports`
+- `GET/PATCH /settings`
+- `GET /watchlist`
+
+## Project layout
+
+See `brain/` for architecture notes. Keep `/brain` — never delete it.
+
+## Future-ready
+
+`asset_type`, portfolios, watchlists, and recommendation extras are structured for MFs, gold ETFs, SIPs, tax lots, and indicators without a rewrite.

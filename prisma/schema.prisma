@@ -1,0 +1,184 @@
+# Stock Watcher — Prisma Schema (mirrored SQLite)
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:../data/stock_watcher.db"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum AssetType {
+  EQUITY
+  ETF
+  MF
+  GOLD
+  BOND
+  REIT
+  INVIT
+  OTHER
+}
+
+enum RecommendationStatus {
+  SELL_NOW
+  WATCH
+  HOLD
+  ACCUMULATE
+  AVOID_ADDING
+  REVIEW
+  UNAVAILABLE
+}
+
+model Portfolio {
+  id          String     @id @default(cuid())
+  name        String     @default("Primary")
+  cash        Float      @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  holdings    Holding[]
+  watchlists  Watchlist[]
+}
+
+model MasterStock {
+  id              String   @id @default(cuid())
+  symbol          String
+  name            String
+  series          String?
+  dateOfListing   String?
+  paidUpValue     Float?
+  marketLot       Int?
+  isin            String   @unique
+  faceValue       Float?
+  exchange        String   @default("NSE")
+  sector          String?
+  assetType       String   @default("EQUITY")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([symbol])
+  @@index([isin])
+}
+
+model Holding {
+  id                String   @id @default(cuid())
+  portfolioId       String
+  portfolio         Portfolio @relation(fields: [portfolioId], references: [id])
+  ticker            String?
+  isin              String?
+  schemeCode        String?
+  companyName       String?
+  exchange          String   @default("NSE")
+  assetType         String   @default("EQUITY")
+  quantity          Float
+  avgBuyPrice       Float
+  invested          Float
+  currentPrice      Float?
+  currentValue      Float?
+  pnl               Float?
+  pnlPercent        Float?
+  dayChange         Float?
+  dayChangePercent  Float?
+  sector            String?
+  notes             String?
+  needsConfirmation Boolean  @default(false)
+  targetGainPct     Float?
+  stopLossPct       Float?
+  dipThresholdPct   Float?
+  watchBandPct      Float?
+  status            String   @default("REVIEW")
+  recommendedSell   Float?
+  recommendedBuy    Float?
+  suggestedBuyQty   Float?
+  newAvgPrice       Float?
+  reasoning         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([ticker])
+  @@index([isin])
+  @@index([status])
+  @@index([portfolioId])
+}
+
+model PriceCache {
+  id             String   @id @default(cuid())
+  ticker         String
+  exchange       String   @default("NSE")
+  ltp            Float
+  previousClose  Float?
+  open           Float?
+  high           Float?
+  low            Float?
+  week52High     Float?
+  week52Low      Float?
+  volume         Float?
+  timestamp      DateTime @default(now())
+
+  @@unique([ticker, exchange])
+  @@index([ticker])
+}
+
+model Recommendation {
+  id                    String   @id @default(cuid())
+  holdingId             String   @unique
+  recommendedSellPrice  Float?
+  recommendedBuyPrice   Float?
+  suggestedBuyQty       Float?
+  newAvgPrice           Float?
+  newBreakevenPct       Float?
+  status                String
+  reasoning             String?
+  extras                String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model Settings {
+  id                String   @id @default("default")
+  targetGainPct     Float    @default(25)
+  stopLossPct       Float    @default(10)
+  dipThresholdPct   Float    @default(8)
+  watchBandPct      Float    @default(5)
+  cacheTtlSeconds   Int      @default(25)
+  theme             String   @default("dark")
+  currency          String   @default("INR")
+  decimalPrecision  Int      @default(2)
+  defaultExchange   String   @default("NSE")
+  cashBalance       Float    @default(0)
+  updatedAt         DateTime @updatedAt
+}
+
+model ImportLog {
+  id          String   @id @default(cuid())
+  type        String
+  filename    String?
+  totalRows   Int      @default(0)
+  successRows Int      @default(0)
+  failedRows  Int      @default(0)
+  message     String?
+  createdAt   DateTime @default(now())
+}
+
+model Watchlist {
+  id          String   @id @default(cuid())
+  portfolioId String
+  portfolio   Portfolio @relation(fields: [portfolioId], references: [id])
+  name        String   @default("Default")
+  createdAt   DateTime @default(now())
+  items       WatchlistItem[]
+}
+
+model WatchlistItem {
+  id          String    @id @default(cuid())
+  watchlistId String
+  watchlist   Watchlist @relation(fields: [watchlistId], references: [id])
+  ticker      String
+  isin        String?
+  companyName String?
+  exchange    String    @default("NSE")
+  notes       String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([watchlistId, ticker])
+}
