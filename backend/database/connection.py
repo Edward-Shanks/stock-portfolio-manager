@@ -31,9 +31,12 @@ def get_db():
 
 
 def init_db() -> None:
+    from sqlalchemy import text
+
     from backend.database import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _migrate_sqlite_columns()
     db = SessionLocal()
     try:
         from backend.database.models import Portfolio, Settings
@@ -45,3 +48,23 @@ def init_db() -> None:
         db.commit()
     finally:
         db.close()
+
+
+def _migrate_sqlite_columns() -> None:
+    """Add new columns to existing SQLite tables without wiping data."""
+    from sqlalchemy import text
+
+    alterations = {
+        "watchlist_items": [
+            ("alert_buy_price", "FLOAT"),
+            ("alert_sell_price", "FLOAT"),
+        ],
+    }
+    with engine.begin() as conn:
+        for table, cols in alterations.items():
+            existing = {
+                row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+            }
+            for col_name, col_type in cols:
+                if col_name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}"))

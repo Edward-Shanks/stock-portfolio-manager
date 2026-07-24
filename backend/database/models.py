@@ -171,6 +171,8 @@ class WatchlistItem(Base):
     company_name: Mapped[str | None] = mapped_column(String, nullable=True)
     exchange: Mapped[str] = mapped_column(String, default="NSE")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    alert_buy_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    alert_sell_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     watchlist = relationship("Watchlist", back_populates="items")

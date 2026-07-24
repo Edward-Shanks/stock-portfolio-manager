@@ -8,7 +8,6 @@ import {
   Layers,
   Lightbulb,
   Eye,
-  Upload,
   FileBarChart2,
   Settings,
   ChevronLeft,
@@ -24,7 +23,6 @@ const NAV = [
   { href: "/holdings", label: "Holdings", icon: Layers },
   { href: "/recommendations", label: "Recommendations", icon: Lightbulb },
   { href: "/watchlist", label: "Watchlist", icon: Eye },
-  { href: "/import", label: "Import", icon: Upload },
   { href: "/reports", label: "Reports", icon: FileBarChart2 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

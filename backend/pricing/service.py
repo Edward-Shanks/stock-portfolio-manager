@@ -65,6 +65,126 @@ class PriceService:
 
         return {**quote, "cached": False}
 
+    def get_range_analytics(
+        self,
+        ticker: str,
+        exchange: str = "NSE",
+        db: Session | None = None,
+        force: bool = False,
+    ) -> dict[str, Any] | None:
+        """LTP + day H/L + high/low for 3m, 6m, 1y, 3y, 5y, all + buy/sell suggestions."""
+        key = f"ranges:{self._key(ticker, exchange)}"
+        now = time.time()
+        range_ttl = 900  # 15 minutes for historical ranges
+
+        if not force:
+            with self._lock:
+                cached = self._memory.get(key)
+                if cached and now - cached[0] < range_ttl:
+                    return {**cached[1], "cached": True}
+
+        suffixes = [".BO", ".NS"] if exchange.upper() in {"BSE", "BO"} else [".NS", ".BO"]
+        hist = None
+        used_suffix = None
+        for suffix in suffixes:
+            try:
+                t = yf.Ticker(f"{ticker.upper()}{suffix}")
+                hist = t.history(period="max", auto_adjust=True)
+                if hist is not None and not hist.empty:
+                    used_suffix = suffix
+                    break
+            except Exception:
+                continue
+
+        if hist is None or hist.empty or used_suffix is None:
+            return None
+
+        # Ensure timezone-naive index for comparisons
+        try:
+            idx = hist.index
+            if getattr(idx, "tz", None) is not None:
+                hist = hist.copy()
+                hist.index = hist.index.tz_localize(None)
+        except Exception:
+            pass
+
+        last = hist.iloc[-1]
+        ltp = float(last["Close"])
+        day_high = float(last["High"])
+        day_low = float(last["Low"])
+        prev_close = float(hist.iloc[-2]["Close"]) if len(hist) > 1 else ltp
+
+        now_ts = hist.index[-1]
+
+        def window_hl(days: int | None) -> tuple[float | None, float | None]:
+            if days is None:
+                subset = hist
+            else:
+                import pandas as pd
+
+                cutoff = now_ts - pd.Timedelta(days=days)
+                subset = hist[hist.index >= cutoff]
+            if subset is None or subset.empty:
+                return None, None
+            return float(subset["High"].max()), float(subset["Low"].min())
+
+        h3m, l3m = window_hl(90)
+        h6m, l6m = window_hl(180)
+        h1y, l1y = window_hl(365)
+        h3y, l3y = window_hl(365 * 3)
+        h5y, l5y = window_hl(365 * 5)
+        hall, lall = window_hl(None)
+
+        # Recommendations from settings + range context
+        target_pct = 12.0
+        dip_pct = 8.0
+        if db is not None:
+            settings = db.get(Settings, "default")
+            if settings:
+                target_pct = settings.target_gain_pct or target_pct
+                dip_pct = settings.dip_threshold_pct or dip_pct
+
+        rec_sell = round(ltp * (1 + target_pct / 100), 2)
+        if h1y:
+            rec_sell = round(min(rec_sell, h1y * 0.98) if h1y > ltp else max(rec_sell, ltp * 1.05), 2)
+            if h1y > ltp:
+                rec_sell = round(max(ltp * 1.02, min(h1y * 0.98, ltp * (1 + target_pct / 100))), 2)
+
+        rec_buy = round(ltp * (1 - dip_pct / 100), 2)
+        if l1y:
+            rec_buy = round(max(l1y * 1.02, min(rec_buy, ltp * 0.98)), 2)
+
+        payload = {
+            "ticker": ticker.upper(),
+            "exchange": "NSE" if used_suffix == ".NS" else "BSE",
+            "ltp": round(ltp, 2),
+            "previous_close": round(prev_close, 2),
+            "day_change_percent": round(((ltp - prev_close) / prev_close) * 100, 2) if prev_close else 0,
+            "day_high": round(day_high, 2),
+            "day_low": round(day_low, 2),
+            "high_3m": round(h3m, 2) if h3m is not None else None,
+            "low_3m": round(l3m, 2) if l3m is not None else None,
+            "high_6m": round(h6m, 2) if h6m is not None else None,
+            "low_6m": round(l6m, 2) if l6m is not None else None,
+            "high_1y": round(h1y, 2) if h1y is not None else None,
+            "low_1y": round(l1y, 2) if l1y is not None else None,
+            "high_3y": round(h3y, 2) if h3y is not None else None,
+            "low_3y": round(l3y, 2) if l3y is not None else None,
+            "high_5y": round(h5y, 2) if h5y is not None else None,
+            "low_5y": round(l5y, 2) if l5y is not None else None,
+            "high_all": round(hall, 2) if hall is not None else None,
+            "low_all": round(lall, 2) if lall is not None else None,
+            "recommended_buy_price": rec_buy,
+            "recommended_sell_price": rec_sell,
+            "timestamp": datetime.now(timezone.utc),
+            "source": f"yfinance:{used_suffix}",
+            "cached": False,
+        }
+
+        with self._lock:
+            self._memory[key] = (now, payload)
+        return payload
+
     def get_quotes_batch(
         self,
         items: list[dict[str, str]],

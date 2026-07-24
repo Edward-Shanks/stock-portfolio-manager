@@ -160,13 +160,35 @@ export interface WatchlistItem {
   company_name: string | null;
   exchange: string;
   notes: string | null;
+  alert_buy_price: number | null;
+  alert_sell_price: number | null;
   ltp: number | null;
   day_change_percent: number | null;
+  day_high: number | null;
+  day_low: number | null;
+  high_3m: number | null;
+  low_3m: number | null;
+  high_6m: number | null;
+  low_6m: number | null;
+  high_1y: number | null;
+  low_1y: number | null;
+  high_3y: number | null;
+  low_3y: number | null;
+  high_5y: number | null;
+  low_5y: number | null;
+  high_all: number | null;
+  low_all: number | null;
+  recommended_buy_price: number | null;
+  recommended_sell_price: number | null;
+  alert_buy_triggered?: boolean;
+  alert_sell_triggered?: boolean;
 }
 
 export interface Watchlist {
   id: string;
   name: string;
+  item_count?: number;
+  max_items?: number;
   items: WatchlistItem[];
 }
 

@@ -1,12 +1,16 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { useReports } from "@/hooks/use-portfolio";
+import { ImportPanel } from "@/components/import/import-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatINR, formatPct } from "@/lib/utils";
 
 type HoldingRow = {
@@ -23,7 +27,9 @@ type HoldingRow = {
   reasoning?: string;
 };
 
-export default function ReportsPage() {
+function ReportsContent() {
+  const searchParams = useSearchParams();
+  const defaultTab = searchParams.get("tab") === "import" ? "import" : "exports";
   const { data, isLoading } = useReports();
   const holdings = (data?.holdings as HoldingRow[]) || [];
   const summary = data?.summary as Record<string, number> | undefined;
@@ -90,72 +96,90 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-heading text-3xl tracking-tight">
-            Reports
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Portfolio summary, holdings, profit & recommendations exports
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={exportCsv}>
-            CSV
-          </Button>
-          <Button variant="outline" onClick={exportExcel}>
-            Excel
-          </Button>
-          <Button onClick={exportPdf}>PDF</Button>
-        </div>
+      <div>
+        <h1 className="font-heading text-3xl tracking-tight">Reports</h1>
+        <p className="text-sm text-muted-foreground">
+          Import holdings / NSE master, and export portfolio reports
+        </p>
       </div>
 
-      {isLoading && <p className="text-muted-foreground">Loading reports…</p>}
+      <Tabs defaultValue={defaultTab}>
+        <TabsList>
+          <TabsTrigger value="import">Import data</TabsTrigger>
+          <TabsTrigger value="exports">Exports & summary</TabsTrigger>
+        </TabsList>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <Stat
-          title="Portfolio Summary"
-          lines={[
-            `Value ${formatINR(summary?.portfolio_value)}`,
-            `Invested ${formatINR(summary?.invested_amount)}`,
-            `Return ${formatPct(summary?.overall_return_pct)}`,
-          ]}
-        />
-        <Stat
-          title="Profit Report"
-          lines={[
-            `Overall P&L ${formatINR(profit?.overall_pnl)}`,
-            `Winners ${profit?.winners ?? 0}`,
-            `Losers ${profit?.losers ?? 0}`,
-          ]}
-        />
-        <Stat
-          title="Holdings Report"
-          lines={[
-            `${holdings.length} positions`,
-            `Export CSV / Excel / PDF`,
-            `Includes status & reasoning`,
-          ]}
-        />
-      </div>
+        <TabsContent value="import">
+          <ImportPanel />
+        </TabsContent>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-foreground">Recommendations Snapshot</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {holdings
-            .filter((h) => h.status && h.status !== "HOLD")
-            .slice(0, 15)
-            .map((h, i) => (
-              <div key={i} className="rounded-xl bg-muted/30 px-3 py-2 text-sm">
-                <span className="font-medium">{h.ticker}</span> · {h.status}
-                <p className="text-xs text-muted-foreground">{h.reasoning}</p>
-              </div>
-            ))}
-        </CardContent>
-      </Card>
+        <TabsContent value="exports" className="space-y-6">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={exportCsv}>
+              CSV
+            </Button>
+            <Button variant="outline" onClick={exportExcel}>
+              Excel
+            </Button>
+            <Button onClick={exportPdf}>PDF</Button>
+          </div>
+
+          {isLoading && <p className="text-muted-foreground">Loading reports…</p>}
+
+          <div className="grid gap-4 md:grid-cols-3">
+            <Stat
+              title="Portfolio Summary"
+              lines={[
+                `Value ${formatINR(summary?.portfolio_value)}`,
+                `Invested ${formatINR(summary?.invested_amount)}`,
+                `Return ${formatPct(summary?.overall_return_pct)}`,
+              ]}
+            />
+            <Stat
+              title="Profit Report"
+              lines={[
+                `Overall P&L ${formatINR(profit?.overall_pnl)}`,
+                `Winners ${profit?.winners ?? 0}`,
+                `Losers ${profit?.losers ?? 0}`,
+              ]}
+            />
+            <Stat
+              title="Holdings Report"
+              lines={[
+                `${holdings.length} positions`,
+                `Export CSV / Excel / PDF`,
+                `Includes status & reasoning`,
+              ]}
+            />
+          </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-foreground">Recommendations Snapshot</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {holdings
+                .filter((h) => h.status && h.status !== "HOLD")
+                .slice(0, 15)
+                .map((h, i) => (
+                  <div key={i} className="rounded-xl bg-muted/30 px-3 py-2 text-sm">
+                    <span className="font-medium">{h.ticker}</span> · {h.status}
+                    <p className="text-xs text-muted-foreground">{h.reasoning}</p>
+                  </div>
+                ))}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
+  );
+}
+
+export default function ReportsPage() {
+  return (
+    <Suspense fallback={<p className="text-muted-foreground">Loading…</p>}>
+      <ReportsContent />
+    </Suspense>
   );
 }
 

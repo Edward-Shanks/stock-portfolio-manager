@@ -81,6 +81,15 @@ export function useWatchlists() {
   });
 }
 
+export function useWatchlistBucket(id: string | null) {
+  return useQuery({
+    queryKey: ["watchlist-bucket", id],
+    queryFn: () => api.get<Watchlist>(`/watchlist/${id}`),
+    enabled: !!id,
+    staleTime: 60_000,
+  });
+}
+
 export function useReports() {
   return useQuery({
     queryKey: ["reports"],

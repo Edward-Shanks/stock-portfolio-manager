@@ -232,8 +232,28 @@ class WatchlistItemOut(BaseModel):
     company_name: str | None = None
     exchange: str = "NSE"
     notes: str | None = None
+    alert_buy_price: float | None = None
+    alert_sell_price: float | None = None
     ltp: float | None = None
     day_change_percent: float | None = None
+    day_high: float | None = None
+    day_low: float | None = None
+    high_3m: float | None = None
+    low_3m: float | None = None
+    high_6m: float | None = None
+    low_6m: float | None = None
+    high_1y: float | None = None
+    low_1y: float | None = None
+    high_3y: float | None = None
+    low_3y: float | None = None
+    high_5y: float | None = None
+    low_5y: float | None = None
+    high_all: float | None = None
+    low_all: float | None = None
+    recommended_buy_price: float | None = None
+    recommended_sell_price: float | None = None
+    alert_buy_triggered: bool = False
+    alert_sell_triggered: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -241,6 +261,8 @@ class WatchlistItemOut(BaseModel):
 class WatchlistOut(BaseModel):
     id: str
     name: str
+    item_count: int = 0
+    max_items: int = 100
     items: list[WatchlistItemOut] = []
 
     model_config = {"from_attributes": True}

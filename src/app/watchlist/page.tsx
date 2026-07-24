@@ -1,96 +1,599 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { useWatchlists } from "@/hooks/use-portfolio";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  Bell,
+  Plus,
+  Trash2,
+  Folder,
+  FolderPlus,
+  Pencil,
+  Star,
+} from "lucide-react";
+import { useWatchlistBucket, useWatchlists } from "@/hooks/use-portfolio";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatINR, formatPct, pnlClass } from "@/lib/utils";
-import { useQueryClient } from "@tanstack/react-query";
+import { cn, formatINR, formatPct, formatNumber, pnlClass } from "@/lib/utils";
+import type { WatchlistItem } from "@/types";
+
+const MAX_ITEMS = 100;
+
+function money(v: number | null | undefined) {
+  return formatINR(v);
+}
+
+function pctFromLtp(target: number | null | undefined, ltp: number | null | undefined) {
+  if (target == null || ltp == null || ltp === 0) return null;
+  return ((target - ltp) / ltp) * 100;
+}
+
+function HlCell({
+  high,
+  low,
+}: {
+  high: number | null | undefined;
+  low: number | null | undefined;
+}) {
+  return (
+    <div className="leading-tight tabular-nums">
+      <p className="text-[11px] font-medium text-gain">{money(high)}</p>
+      <p className="text-[11px] font-medium text-loss">{money(low)}</p>
+    </div>
+  );
+}
+
+function TickerAvatar({ ticker }: { ticker: string }) {
+  const initials = ticker.slice(0, 2).toUpperCase();
+  return (
+    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted font-heading text-[10px] font-semibold text-foreground">
+      {initials}
+    </div>
+  );
+}
+
+function AlertPill({
+  item,
+  field,
+  triggered,
+}: {
+  item: WatchlistItem;
+  field: "alert_buy_price" | "alert_sell_price";
+  triggered?: boolean;
+}) {
+  const qc = useQueryClient();
+  const [value, setValue] = useState(item[field] != null ? String(item[field]) : "");
+
+  useEffect(() => {
+    setValue(item[field] != null ? String(item[field]) : "");
+  }, [item.id, item[field], field]);
+
+  const save = async () => {
+    const parsed = value.trim() === "" ? null : Number(value);
+    if (parsed !== null && (Number.isNaN(parsed) || parsed < 0)) {
+      toast.error("Enter a valid alert price");
+      return;
+    }
+    if (parsed === item[field] || (parsed === null && item[field] == null)) return;
+    try {
+      await api.patch(`/watchlist/items/${item.id}`, { [field]: parsed });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
+      toast.success("Alert updated");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to save alert");
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        "inline-flex h-7 max-w-full items-center gap-1 rounded-md border px-1.5",
+        triggered
+          ? "border-loss/50 bg-loss/15"
+          : "border-border/70 bg-muted/40"
+      )}
+    >
+      <input
+        className="w-[58px] min-w-0 bg-transparent text-[11px] tabular-nums outline-none placeholder:text-muted-foreground"
+        type="number"
+        placeholder="Set"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+      />
+      <Bell
+        className={cn("h-3 w-3 shrink-0", triggered ? "fill-loss text-loss" : "text-muted-foreground")}
+        aria-label={triggered ? "Alert triggered" : "Alert"}
+      />
+    </div>
+  );
+}
 
 export default function WatchlistPage() {
-  const { data, isLoading } = useWatchlists();
   const qc = useQueryClient();
+  const { data: buckets, isLoading: loadingBuckets } = useWatchlists();
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [ticker, setTicker] = useState("");
-  const list = data?.[0];
+  const [showAdd, setShowAdd] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newBucket, setNewBucket] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
 
-  const add = async () => {
-    if (!list || !ticker.trim()) return;
+  useEffect(() => {
+    if (!activeId && buckets?.length) setActiveId(buckets[0].id);
+  }, [buckets, activeId]);
+
+  const { data: bucket, isLoading: loadingBucket, isFetching, dataUpdatedAt } =
+    useWatchlistBucket(activeId);
+  const items = bucket?.items || [];
+  const maxItems = bucket?.max_items ?? MAX_ITEMS;
+  const count = bucket?.item_count ?? items.length;
+  const atLimit = count >= maxItems;
+
+  const activeMeta = useMemo(
+    () => buckets?.find((b) => b.id === activeId),
+    [buckets, activeId]
+  );
+  const bucketName = bucket?.name || activeMeta?.name || "Select a bucket";
+
+  const createBucket = async () => {
+    const name = newBucket.trim();
+    if (!name) return;
     try {
-      await api.post(`/watchlist/${list.id}/items`, {
+      const created = await api.post<{ id: string; name: string }>("/watchlist", { name });
+      setNewBucket("");
+      setShowCreate(false);
+      await qc.invalidateQueries({ queryKey: ["watchlists"] });
+      setActiveId(created.id);
+      toast.success(`Bucket “${created.name}” created`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not create bucket");
+    }
+  };
+
+  const renameBucket = async () => {
+    if (!activeId || !renameValue.trim()) return;
+    try {
+      await api.patch(`/watchlist/${activeId}`, { name: renameValue.trim() });
+      setRenaming(false);
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket", activeId] });
+      toast.success("Bucket renamed");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Rename failed");
+    }
+  };
+
+  const deleteBucket = async () => {
+    if (!activeId) return;
+    if (!confirm("Delete this bucket and all its stocks?")) return;
+    try {
+      await api.delete(`/watchlist/${activeId}`);
+      setActiveId(null);
+      await qc.invalidateQueries({ queryKey: ["watchlists"] });
+      toast.success("Bucket deleted");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Delete failed");
+    }
+  };
+
+  const addStock = async () => {
+    if (!activeId || !ticker.trim()) return;
+    if (atLimit) {
+      toast.error(`Limit is ${maxItems} stocks per bucket`);
+      return;
+    }
+    try {
+      await api.post(`/watchlist/${activeId}/items`, {
         ticker: ticker.trim().toUpperCase(),
         exchange: "NSE",
       });
       setTicker("");
+      setShowAdd(false);
       qc.invalidateQueries({ queryKey: ["watchlists"] });
-      toast.success("Added to watchlist");
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket", activeId] });
+      toast.success("Stock added");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
+      toast.error(e instanceof Error ? e.message : "Failed to add");
     }
   };
 
-  const remove = async (id: string) => {
-    await api.delete(`/watchlist/items/${id}`);
-    qc.invalidateQueries({ queryKey: ["watchlists"] });
+  const removeStock = async (id: string) => {
+    try {
+      await api.delete(`/watchlist/items/${id}`);
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket", activeId] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to remove");
+    }
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-heading text-3xl tracking-tight">
-          Watchlist
-        </h1>
-        <p className="text-sm text-muted-foreground">Track tickers outside your portfolio</p>
+    <div className="flex h-[calc(100vh-7.5rem)] min-h-[560px] flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-heading text-3xl tracking-tight">Watchlist</h1>
+          <p className="text-sm text-muted-foreground">
+            Buckets as tabs · up to {MAX_ITEMS} stocks each
+          </p>
+        </div>
       </div>
 
-      <div className="flex gap-2">
-        <Input
-          className="max-w-xs"
-          placeholder="Add ticker e.g. RELIANCE"
-          value={ticker}
-          onChange={(e) => setTicker(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-        />
-        <Button onClick={add}>Add</Button>
+      {/* Horizontal bucket tabs */}
+      <div className="rounded-2xl border border-border/60 bg-card/80">
+        <div className="flex items-center gap-2 border-b border-border/50 px-2 py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {loadingBuckets && (
+              <span className="px-3 text-sm text-muted-foreground">Loading buckets…</span>
+            )}
+            {(buckets || []).map((b) => {
+              const selected = activeId === b.id;
+              const n = b.item_count ?? 0;
+              const max = b.max_items ?? MAX_ITEMS;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveId(b.id);
+                    setRenaming(false);
+                    setShowAdd(false);
+                  }}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm transition-colors",
+                    selected
+                      ? "border-primary/50 bg-primary/10 text-foreground"
+                      : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                  )}
+                >
+                  <Folder
+                    className={cn("h-3.5 w-3.5", selected ? "text-primary" : "text-muted-foreground")}
+                  />
+                  <span className="font-heading font-semibold whitespace-nowrap">{b.name}</span>
+                  <span className="rounded-md bg-muted/80 px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                    {n}/{max}
+                  </span>
+                  {selected && (
+                    <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0 border-dashed"
+            onClick={() => setShowCreate((v) => !v)}
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            New bucket
+          </Button>
+        </div>
+
+        {showCreate && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-3 py-2.5">
+            <Input
+              autoFocus
+              className="max-w-[220px]"
+              placeholder="Bucket name"
+              value={newBucket}
+              onChange={(e) => setNewBucket(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && createBucket()}
+            />
+            <Button size="sm" onClick={createBucket}>
+              Create
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setShowCreate(false)}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-foreground">{list?.name || "Default"}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {isLoading && <p className="text-muted-foreground">Loading…</p>}
-          {(list?.items || []).map((item) => (
-            <div
-              key={item.id}
-              className="flex items-center justify-between rounded-xl bg-muted/30 px-3 py-2"
-            >
-              <div>
-                <p className="font-medium">{item.ticker}</p>
-                <p className="text-xs text-muted-foreground">
-                  {item.company_name || item.exchange}
-                </p>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <p className="tabular-nums">{formatINR(item.ltp)}</p>
-                  <p className={`text-xs tabular-nums ${pnlClass(item.day_change_percent)}`}>
-                    {formatPct(item.day_change_percent)}
-                  </p>
-                </div>
-                <Button variant="ghost" size="sm" onClick={() => remove(item.id)}>
-                  Remove
-                </Button>
-              </div>
+      {/* Full-width table */}
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-border/60 bg-card/80">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+              <Folder className="h-4 w-4" />
             </div>
-          ))}
-          {!isLoading && (list?.items || []).length === 0 && (
-            <p className="text-sm text-muted-foreground">Watchlist is empty</p>
-          )}
-        </CardContent>
-      </Card>
+            <div className="min-w-0">
+              {renaming ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && renameBucket()}
+                    className="h-8 max-w-[220px]"
+                    autoFocus
+                  />
+                  <Button size="sm" onClick={renameBucket}>
+                    Save
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRenaming(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <h2 className="font-heading truncate text-lg font-semibold">{bucketName}</h2>
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      setRenameValue(bucketName);
+                      setRenaming(true);
+                    }}
+                    aria-label="Rename"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+              <p className="text-xs tabular-nums text-muted-foreground">
+                {count} / {maxItems} stocks
+                {isFetching ? " · refreshing…" : ""}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!activeId}
+              onClick={() => {
+                setRenameValue(bucketName);
+                setRenaming(true);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Rename
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!activeId || (buckets?.length || 0) <= 1}
+              onClick={deleteBucket}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </Button>
+            <Button
+              size="sm"
+              disabled={!activeId || atLimit}
+              onClick={() => setShowAdd((v) => !v)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Ticker
+            </Button>
+          </div>
+        </div>
+
+        {showAdd && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border/40 bg-muted/20 px-4 py-3">
+            <Input
+              className="max-w-[200px]"
+              placeholder="Ticker e.g. TCS"
+              value={ticker}
+              autoFocus
+              onChange={(e) => setTicker(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && addStock()}
+            />
+            <Button size="sm" onClick={addStock} disabled={!ticker.trim()}>
+              Add
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
+              Cancel
+            </Button>
+            {atLimit && (
+              <span className="text-xs text-amber-400">Bucket full ({maxItems})</span>
+            )}
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full table-fixed border-collapse text-[12px]">
+            <colgroup>
+              <col className="w-[14%]" />
+              <col className="w-[8%]" />
+              <col className="w-[7%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6%]" />
+              <col className="w-[7%]" />
+              <col className="w-[7%]" />
+              <col className="w-[9%]" />
+              <col className="w-[9%]" />
+              <col className="w-[3%]" />
+            </colgroup>
+            <thead className="sticky top-0 z-[1] bg-muted/95 backdrop-blur">
+              <tr className="border-b border-border/60 text-left text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <th className="px-2 py-2.5 pl-3">Ticker</th>
+                <th className="px-1.5 py-2.5">
+                  LTP
+                  <span className="mt-0.5 block font-normal normal-case tracking-normal opacity-70">
+                    Chg
+                  </span>
+                </th>
+                <th className="px-1.5 py-2.5">
+                  Today
+                  <span className="mt-0.5 block font-normal normal-case tracking-normal opacity-70">
+                    H/L
+                  </span>
+                </th>
+                {["3M", "6M", "1Y", "3Y", "5Y", "All"].map((label) => (
+                  <th key={label} className="px-1.5 py-2.5">
+                    {label}
+                    <span className="mt-0.5 block font-normal normal-case tracking-normal opacity-70">
+                      H/L
+                    </span>
+                  </th>
+                ))}
+                <th className="px-1.5 py-2.5">
+                  Rec Buy
+                  <span className="mt-0.5 block font-normal normal-case tracking-normal opacity-70">
+                    Dip
+                  </span>
+                </th>
+                <th className="px-1.5 py-2.5">
+                  Rec Sell
+                  <span className="mt-0.5 block font-normal normal-case tracking-normal opacity-70">
+                    Target
+                  </span>
+                </th>
+                <th className="px-1.5 py-2.5">Alert Buy</th>
+                <th className="px-1.5 py-2.5">Alert Sell</th>
+                <th className="px-1 py-2.5 pr-2 text-right" />
+              </tr>
+            </thead>
+            <tbody>
+              {loadingBucket && (
+                <tr>
+                  <td colSpan={14} className="px-4 py-12 text-center text-muted-foreground">
+                    Loading prices & ranges…
+                  </td>
+                </tr>
+              )}
+              {!loadingBucket && items.length === 0 && (
+                <tr>
+                  <td colSpan={14} className="px-4 py-12 text-center text-muted-foreground">
+                    No stocks in this bucket — click Add Ticker to begin
+                  </td>
+                </tr>
+              )}
+              {items.map((item) => {
+                const buyPct = pctFromLtp(item.recommended_buy_price, item.ltp);
+                const sellPct = pctFromLtp(item.recommended_sell_price, item.ltp);
+                const absChange =
+                  item.ltp != null && item.day_change_percent != null
+                    ? (item.ltp * item.day_change_percent) / (100 + item.day_change_percent)
+                    : null;
+
+                return (
+                  <tr
+                    key={item.id}
+                    className="border-b border-border/30 transition-colors hover:bg-muted/20"
+                  >
+                    <td className="px-2 py-2 pl-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <TickerAvatar ticker={item.ticker} />
+                        <div className="min-w-0">
+                          <p className="font-heading truncate text-[12px] font-semibold leading-tight">
+                            {item.ticker}
+                          </p>
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            {item.company_name || item.exchange}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <p className="font-semibold tabular-nums">{money(item.ltp)}</p>
+                      <p className={cn("text-[10px] tabular-nums", pnlClass(item.day_change_percent))}>
+                        {absChange != null
+                          ? `${absChange >= 0 ? "+" : ""}${formatNumber(absChange, 1)} `
+                          : ""}
+                        {formatPct(item.day_change_percent, 1)}
+                      </p>
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <HlCell high={item.day_high} low={item.day_low} />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <HlCell high={item.high_3m} low={item.low_3m} />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <HlCell high={item.high_6m} low={item.low_6m} />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <HlCell high={item.high_1y} low={item.low_1y} />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <HlCell high={item.high_3y} low={item.low_3y} />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <HlCell high={item.high_5y} low={item.low_5y} />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <HlCell high={item.high_all} low={item.low_all} />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <p className="font-medium tabular-nums text-gain">
+                        {money(item.recommended_buy_price)}
+                      </p>
+                      <p className="text-[10px] tabular-nums text-muted-foreground">
+                        {buyPct != null ? `(${formatPct(buyPct, 1)})` : "—"}
+                      </p>
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <p className="font-medium tabular-nums text-loss">
+                        {money(item.recommended_sell_price)}
+                      </p>
+                      <p className="text-[10px] tabular-nums text-muted-foreground">
+                        {sellPct != null ? `(${formatPct(sellPct, 1)})` : "—"}
+                      </p>
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <AlertPill
+                        item={item}
+                        field="alert_buy_price"
+                        triggered={item.alert_buy_triggered}
+                      />
+                    </td>
+                    <td className="px-1.5 py-2">
+                      <AlertPill
+                        item={item}
+                        field="alert_sell_price"
+                        triggered={item.alert_sell_triggered}
+                      />
+                    </td>
+                    <td className="px-1 py-2 pr-2 text-right">
+                      <button
+                        type="button"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-loss hover:bg-loss/10"
+                        onClick={() => removeStock(item.id)}
+                        aria-label={`Remove ${item.ticker}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 px-4 py-2.5 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-gain" /> Green: High
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-loss" /> Red: Low
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Bell className="h-3 w-3" /> Bell: Alert Triggered
+            </span>
+          </div>
+          <div className="tabular-nums">
+            {dataUpdatedAt
+              ? `Last updated ${new Date(dataUpdatedAt).toLocaleTimeString("en-IN")}`
+              : null}
+            {" · "}
+            Prices delayed by 15 min
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

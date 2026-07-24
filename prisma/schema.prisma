@@ -170,15 +170,17 @@ model Watchlist {
 }
 
 model WatchlistItem {
-  id          String    @id @default(cuid())
-  watchlistId String
-  watchlist   Watchlist @relation(fields: [watchlistId], references: [id])
-  ticker      String
-  isin        String?
-  companyName String?
-  exchange    String    @default("NSE")
-  notes       String?
-  createdAt   DateTime  @default(now())
+  id              String    @id @default(cuid())
+  watchlistId     String
+  watchlist       Watchlist @relation(fields: [watchlistId], references: [id])
+  ticker          String
+  isin            String?
+  companyName     String?
+  exchange        String    @default("NSE")
+  notes           String?
+  alertBuyPrice   Float?
+  alertSellPrice  Float?
+  createdAt       DateTime  @default(now())
 
   @@unique([watchlistId, ticker])
 }

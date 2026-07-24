@@ -29,7 +29,7 @@ export default function OverviewPage() {
         </div>
         {(!holdings.data || holdings.data.length === 0) && (
           <Link
-            href="/import"
+            href="/reports?tab=import"
             className="inline-flex h-8 items-center justify-center gap-1.5 rounded-2xl bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/80"
           >
             <Upload className="h-4 w-4" /> Import Holdings
