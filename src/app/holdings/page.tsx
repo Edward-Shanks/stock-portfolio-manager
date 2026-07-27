@@ -1,6 +1,7 @@
 "use client";
 
-import { LayoutGrid, Table2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowDownWideNarrow, ArrowUpWideNarrow, LayoutGrid, Table2 } from "lucide-react";
 import { useHoldings } from "@/hooks/use-portfolio";
 import { useUIStore } from "@/store/ui-store";
 import { HoldingCard } from "@/components/holdings/holding-card";
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BuyMoreCalculator, SellCalculator } from "@/components/calculators/buy-sell-calculators";
+import type { Holding } from "@/types";
 
 const STATUSES = [
   "SELL_NOW",
@@ -20,6 +22,38 @@ const STATUSES = [
   "UNAVAILABLE",
 ];
 
+type SortField =
+  | "company_name"
+  | "quantity"
+  | "invested"
+  | "pnl"
+  | "pnl_percent";
+
+type SortDir = "asc" | "desc";
+
+const SORT_OPTIONS: { value: SortField; label: string }[] = [
+  { value: "company_name", label: "Company name" },
+  { value: "quantity", label: "Total qty" },
+  { value: "invested", label: "Invested amount" },
+  { value: "pnl", label: "Return amount" },
+  { value: "pnl_percent", label: "Return %" },
+];
+
+function sortValue(h: Holding, field: SortField): string | number {
+  switch (field) {
+    case "company_name":
+      return (h.company_name || h.ticker || "").toLowerCase();
+    case "quantity":
+      return h.quantity ?? 0;
+    case "invested":
+      return h.invested ?? 0;
+    case "pnl":
+      return h.pnl ?? 0;
+    case "pnl_percent":
+      return h.pnl_percent ?? 0;
+  }
+}
+
 export default function HoldingsPage() {
   const view = useUIStore((s) => s.holdingsView);
   const setView = useUIStore((s) => s.setHoldingsView);
@@ -27,8 +61,26 @@ export default function HoldingsPage() {
   const setSearch = useUIStore((s) => s.setSearchQuery);
   const status = useUIStore((s) => s.statusFilter);
   const setStatus = useUIStore((s) => s.setStatusFilter);
+  const [sortField, setSortField] = useState<SortField>("company_name");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
 
   const { data, isLoading } = useHoldings({ q: search || undefined, status });
+
+  const sorted = useMemo(() => {
+    const list = [...(data || [])];
+    list.sort((a, b) => {
+      const av = sortValue(a, sortField);
+      const bv = sortValue(b, sortField);
+      let cmp = 0;
+      if (typeof av === "string" && typeof bv === "string") {
+        cmp = av.localeCompare(bv, "en", { sensitivity: "base" });
+      } else {
+        cmp = (av as number) - (bv as number);
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return list;
+  }, [data, sortField, sortDir]);
 
   return (
     <div className="space-y-6">
@@ -78,6 +130,33 @@ export default function HoldingsPage() {
             </option>
           ))}
         </select>
+        <select
+          className="h-9 rounded-lg border border-border bg-background px-3 text-sm"
+          value={sortField}
+          onChange={(e) => setSortField(e.target.value as SortField)}
+          aria-label="Sort by"
+        >
+          {SORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              Sort: {o.label}
+            </option>
+          ))}
+        </select>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 gap-1.5"
+          onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+          aria-label={sortDir === "asc" ? "Ascending" : "Descending"}
+        >
+          {sortDir === "asc" ? (
+            <ArrowUpWideNarrow className="h-4 w-4" />
+          ) : (
+            <ArrowDownWideNarrow className="h-4 w-4" />
+          )}
+          {sortDir === "asc" ? "Asc" : "Desc"}
+        </Button>
       </div>
 
       {isLoading && (
@@ -90,15 +169,15 @@ export default function HoldingsPage() {
 
       {!isLoading && view === "cards" && (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {(data || []).map((h, i) => (
+          {sorted.map((h, i) => (
             <HoldingCard key={h.id} holding={h} index={i} />
           ))}
         </div>
       )}
 
-      {!isLoading && view === "table" && <HoldingsTable data={data || []} />}
+      {!isLoading && view === "table" && <HoldingsTable data={sorted} />}
 
-      {!isLoading && (data || []).length === 0 && (
+      {!isLoading && sorted.length === 0 && (
         <p className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">
           No holdings yet. Import a broker CSV from the Import page.
         </p>
