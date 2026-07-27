@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from backend.database.models import Holding, Portfolio, Recommendation, Settings, Watchlist, WatchlistItem
+from backend.database.models import Holding, MasterStock, Portfolio, Recommendation, Settings, Watchlist, WatchlistItem
 from backend.pricing.service import price_service
 from backend.recommendation_engine.engine import recommendation_engine
 from backend.services.market_cap import classify_market_cap
@@ -82,6 +82,40 @@ class PortfolioService:
                 else:
                     h.day_change = 0
                     h.day_change_percent = 0
+
+                # Yahoo fundamentals: sector / industry / market cap (cached 24h)
+                needs_meta = (
+                    force
+                    or not h.sector
+                    or not h.industry
+                    or h.market_cap is None
+                )
+                if needs_meta and (h.asset_type or "EQUITY").upper() == "EQUITY":
+                    fund = price_service.get_fundamentals(
+                        ticker=h.ticker,
+                        exchange=h.exchange or "NSE",
+                        force=force,
+                    )
+                    if fund:
+                        if fund.get("sector"):
+                            h.sector = fund["sector"]
+                        if fund.get("industry"):
+                            h.industry = fund["industry"]
+                        if fund.get("market_cap") is not None:
+                            h.market_cap = fund["market_cap"]
+                        # Keep shared master in sync for other users / future imports
+                        master = (
+                            db.query(MasterStock)
+                            .filter(MasterStock.symbol == h.ticker.upper())
+                            .first()
+                        )
+                        if master:
+                            if fund.get("sector"):
+                                master.sector = fund["sector"]
+                            if fund.get("industry"):
+                                master.industry = fund["industry"]
+                            if fund.get("market_cap") is not None:
+                                master.market_cap = fund["market_cap"]
 
                 rec = recommendation_engine.evaluate(
                     avg_buy=h.avg_buy_price,
@@ -172,6 +206,7 @@ class PortfolioService:
         losers = [h for h in holdings if (h.pnl or 0) < 0]
 
         sector_buckets: dict[str, dict[str, float | int]] = {}
+        industry_buckets: dict[str, dict[str, float | int]] = {}
         market_buckets: dict[str, dict[str, float | int]] = {}
         asset_map: dict[str, float] = {}
 
@@ -189,7 +224,15 @@ class PortfolioService:
             sector_buckets[sector]["invested"] = float(sector_buckets[sector]["invested"]) + inv
             sector_buckets[sector]["pnl"] = float(sector_buckets[sector]["pnl"]) + pnl
 
-            mcap = classify_market_cap(h.ticker, h.asset_type)
+            industry = h.industry or "Unknown"
+            if industry not in industry_buckets:
+                industry_buckets[industry] = {"count": 0, "current": 0.0, "invested": 0.0, "pnl": 0.0}
+            industry_buckets[industry]["count"] = int(industry_buckets[industry]["count"]) + 1
+            industry_buckets[industry]["current"] = float(industry_buckets[industry]["current"]) + val
+            industry_buckets[industry]["invested"] = float(industry_buckets[industry]["invested"]) + inv
+            industry_buckets[industry]["pnl"] = float(industry_buckets[industry]["pnl"]) + pnl
+
+            mcap = classify_market_cap(h.ticker, h.asset_type, market_cap=h.market_cap)
             if mcap not in market_buckets:
                 market_buckets[mcap] = {"count": 0, "current": 0.0, "invested": 0.0, "pnl": 0.0}
             market_buckets[mcap]["count"] = int(market_buckets[mcap]["count"]) + 1
@@ -239,6 +282,11 @@ class PortfolioService:
             colors=SECTOR_COLORS,
             total_value=current,
         )
+        industry_allocation = _breakdown(
+            industry_buckets,
+            colors=SECTOR_COLORS,
+            total_value=current,
+        )
         market_cap_allocation = _breakdown(
             market_buckets,
             colors=MARKET_CAP_COLORS,
@@ -276,6 +324,7 @@ class PortfolioService:
             "losing_stocks": len(losers),
             "average_cagr": None,
             "sector_allocation": sector_allocation,
+            "industry_allocation": industry_allocation,
             "market_cap_allocation": market_cap_allocation,
             "asset_allocation": [
                 {"name": k, "value": round(v, 2), "current_value": round(v, 2)}

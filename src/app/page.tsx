@@ -8,7 +8,7 @@ import { KpiCards } from "@/components/dashboard/kpi-cards";
 import { AllocationCharts } from "@/components/charts/allocation-charts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { formatINR, formatPct, pnlClass } from "@/lib/utils";
+import { formatINR, formatPct, pnlClass, formatMarketCap } from "@/lib/utils";
 
 export default function OverviewPage() {
   const { data, isLoading, isError } = usePortfolioSummary();
@@ -24,7 +24,7 @@ export default function OverviewPage() {
         <div>
           <h1 className="font-heading text-3xl tracking-tight md:text-4xl">Overview</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Portfolio pulse, allocation, distribution, and top movers
+            Portfolio pulse, Yahoo-backed sector / industry / market-cap mix, and top movers
           </p>
         </div>
         {(!holdings.data || holdings.data.length === 0) && (
@@ -70,9 +70,17 @@ export default function OverviewPage() {
               const pct = ((h.current_value || 0) / total) * 100;
               return (
                 <div key={h.id} className="space-y-1">
-                  <div className="flex justify-between text-sm">
-                    <span className="font-medium">{h.ticker}</span>
-                    <span className="tabular-nums text-muted-foreground">
+                  <div className="flex justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <span className="font-medium">{h.ticker}</span>
+                      {(h.sector || h.industry) && (
+                        <p className="truncate text-xs text-muted-foreground">
+                          {[h.sector, h.industry].filter(Boolean).join(" · ")}
+                          {h.market_cap != null ? ` · ${formatMarketCap(h.market_cap)}` : ""}
+                        </p>
+                      )}
+                    </div>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
                       {formatINR(h.current_value, 0)} · {pct.toFixed(1)}%
                     </span>
                   </div>

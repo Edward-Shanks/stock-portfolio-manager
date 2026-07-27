@@ -36,6 +36,8 @@ class HoldingOut(BaseModel):
     day_change: float | None = None
     day_change_percent: float | None = None
     sector: str | None = None
+    industry: str | None = None
+    market_cap: float | None = None
     notes: str | None = None
     needs_confirmation: bool = False
     target_gain_pct: float | None = None
@@ -193,6 +195,7 @@ class PortfolioSummary(BaseModel):
     losing_stocks: int
     average_cagr: float | None = None
     sector_allocation: list[AllocationSlice]
+    industry_allocation: list[AllocationSlice] = []
     market_cap_allocation: list[AllocationSlice] = []
     asset_allocation: list[dict[str, Any]]
     top_gainers: list[dict[str, Any]]

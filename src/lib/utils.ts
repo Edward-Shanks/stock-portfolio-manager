@@ -39,6 +39,14 @@ export function formatNumber(value: number | null | undefined, decimals = 2): st
   }).format(value);
 }
 
+/** Format Yahoo marketCap (INR) as Cr / Lakh. */
+export function formatMarketCap(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value) || value <= 0) return "—";
+  if (value >= 1_00_00_000) return `₹${(value / 1_00_00_000).toFixed(1)} Cr`;
+  if (value >= 1_00_000) return `₹${(value / 1_00_000).toFixed(1)} L`;
+  return formatINR(value, 0);
+}
+
 export function pnlClass(value: number | null | undefined): string {
   if (value === null || value === undefined || value === 0) return "text-muted-foreground";
   return value > 0 ? "text-gain" : "text-loss";

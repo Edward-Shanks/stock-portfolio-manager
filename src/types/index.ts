@@ -36,6 +36,8 @@ export interface Holding {
   day_change: number | null;
   day_change_percent: number | null;
   sector: string | null;
+  industry: string | null;
+  market_cap: number | null;
   notes: string | null;
   needs_confirmation: boolean;
   target_gain_pct: number | null;
@@ -78,6 +80,7 @@ export interface PortfolioSummary {
   losing_stocks: number;
   average_cagr: number | null;
   sector_allocation: AllocationSlice[];
+  industry_allocation: AllocationSlice[];
   market_cap_allocation: AllocationSlice[];
   asset_allocation: { name: string; value: number; current_value?: number }[];
   top_gainers: {

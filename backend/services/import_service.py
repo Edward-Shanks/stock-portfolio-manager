@@ -229,6 +229,9 @@ class ImportService:
                 continue
 
             matched = bool(row.get("matched"))
+            master = None
+            if isin:
+                master = db.query(MasterStock).filter(MasterStock.isin == isin).first()
             holding = Holding(
                 id=str(uuid.uuid4()),
                 portfolio_id=portfolio_id,
@@ -240,7 +243,9 @@ class ImportService:
                 quantity=qty,
                 avg_buy_price=avg,
                 invested=invested,
-                sector=row.get("sector"),
+                sector=row.get("sector") or (master.sector if master else None),
+                industry=master.industry if master else None,
+                market_cap=master.market_cap if master else None,
                 notes=row.get("notes"),
                 needs_confirmation=not matched,
                 status="UNAVAILABLE" if not matched else "REVIEW",

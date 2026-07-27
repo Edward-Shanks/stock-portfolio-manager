@@ -113,6 +113,14 @@ def _migrate_sqlite_columns() -> None:
         "portfolios": [
             ("user_id", "VARCHAR"),
         ],
+        "holdings": [
+            ("industry", "VARCHAR"),
+            ("market_cap", "FLOAT"),
+        ],
+        "master_stocks": [
+            ("industry", "VARCHAR"),
+            ("market_cap", "FLOAT"),
+        ],
     }
     with engine.begin() as conn:
         tables = {

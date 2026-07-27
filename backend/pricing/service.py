@@ -185,6 +185,69 @@ class PriceService:
             self._memory[key] = (now, payload)
         return payload
 
+    def get_fundamentals(
+        self,
+        ticker: str,
+        exchange: str = "NSE",
+        force: bool = False,
+    ) -> dict[str, Any] | None:
+        """Sector / industry / marketCap from Yahoo Finance (24h cache)."""
+        key = f"fund:{self._key(ticker, exchange)}"
+        now = time.time()
+        fund_ttl = 86_400  # 24 hours — fundamentals change slowly
+
+        if not force:
+            with self._lock:
+                cached = self._memory.get(key)
+                if cached and now - cached[0] < fund_ttl:
+                    return {**cached[1], "cached": True}
+
+        suffixes = [".BO", ".NS"] if exchange.upper() in {"BSE", "BO"} else [".NS", ".BO"]
+        for suffix in suffixes:
+            symbol = f"{ticker.upper()}{suffix}"
+            try:
+                t = yf.Ticker(symbol)
+                info: dict[str, Any] = {}
+                try:
+                    raw = t.info
+                    if isinstance(raw, dict):
+                        info = raw
+                except Exception:
+                    info = {}
+
+                sector = info.get("sector") or info.get("sectorDisp")
+                industry = info.get("industry") or info.get("industryDisp")
+                market_cap = _safe_float(info.get("marketCap") or info.get("market_cap"))
+
+                # fast_info sometimes has market_cap when info is empty
+                if market_cap is None:
+                    try:
+                        fi = t.fast_info
+                        market_cap = _safe_float(
+                            getattr(fi, "market_cap", None) or getattr(fi, "marketCap", None)
+                        )
+                    except Exception:
+                        pass
+
+                if not sector and not industry and market_cap is None:
+                    continue
+
+                payload = {
+                    "ticker": ticker.upper(),
+                    "exchange": "NSE" if suffix == ".NS" else "BSE",
+                    "sector": str(sector).strip() if sector else None,
+                    "industry": str(industry).strip() if industry else None,
+                    "market_cap": market_cap,
+                    "source": f"yfinance:{suffix}",
+                    "cached": False,
+                }
+                with self._lock:
+                    self._memory[key] = (now, payload)
+                return payload
+            except Exception:
+                continue
+        return None
+
     def get_quotes_batch(
         self,
         items: list[dict[str, str]],

@@ -9,6 +9,7 @@ Monitor portfolio value, live P&L, and get hold/sell/buy recommendations.
 
 NSE master (ISIN mapping) is shared from Azure parquet — see `11-azure-nse-master.md`.
 Auth: see `10-auth-roles.md`.
+Yahoo sector / industry / market cap: see `12-yahoo-fundamentals.md`.
 
 ## Stack
 

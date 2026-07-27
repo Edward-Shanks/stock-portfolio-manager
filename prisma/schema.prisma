@@ -52,6 +52,8 @@ model MasterStock {
   faceValue       Float?
   exchange        String   @default("NSE")
   sector          String?
+  industry        String?
+  marketCap       Float?
   assetType       String   @default("EQUITY")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -80,6 +82,8 @@ model Holding {
   dayChange         Float?
   dayChangePercent  Float?
   sector            String?
+  industry          String?
+  marketCap         Float?
   notes             String?
   needsConfirmation Boolean  @default(false)
   targetGainPct     Float?

@@ -151,10 +151,11 @@ function AllocationDonutCard({ title, categoryHeader, rows }: DonutCardProps) {
 export function AllocationCharts({ data }: { data?: PortfolioSummary }) {
   const market = data?.market_cap_allocation || [];
   const sectors = data?.sector_allocation || [];
+  const industries = data?.industry_allocation || [];
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
         <AllocationDonutCard
           title="Market cap"
           categoryHeader="Market cap"
@@ -164,6 +165,11 @@ export function AllocationCharts({ data }: { data?: PortfolioSummary }) {
           title="Sector allocation"
           categoryHeader="Sectors"
           rows={sectors}
+        />
+        <AllocationDonutCard
+          title="Industry allocation"
+          categoryHeader="Industries"
+          rows={industries}
         />
       </div>
     </div>
