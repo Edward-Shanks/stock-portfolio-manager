@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
@@ -10,10 +11,14 @@ if str(ROOT) not in sys.path:
 
 from contextlib import asynccontextmanager
 
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+load_dotenv(ROOT / ".env")
+
 from backend.api import (
+    auth,
     holdings,
     import_routes,
     portfolio,
@@ -22,12 +27,21 @@ from backend.api import (
     settings_reports,
     watchlist,
 )
-from backend.database.connection import init_db
+from backend.database.connection import SessionLocal, init_db
+from backend.services.azure_nse import ensure_nse_master
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("stock_watcher")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    db = SessionLocal()
+    try:
+        ensure_nse_master(db)
+    finally:
+        db.close()
     yield
 
 
@@ -49,6 +63,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(holdings.router)
 app.include_router(import_routes.router)
 app.include_router(prices.router)

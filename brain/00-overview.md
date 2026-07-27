@@ -5,7 +5,9 @@ Premium local-first Indian equity portfolio decision-support dashboard.
 ## Purpose
 
 Monitor portfolio value, live P&L, and get hold/sell/buy recommendations.
-**No trade execution.** Single user. Everything local.
+**No trade execution.** Role-based multi-user (admin/user); each user has isolated holdings, watchlists, settings, and analysis. Everything local.
+
+See `10-auth-roles.md` for login, JWT, and data scoping.
 
 ## Stack
 

@@ -3,8 +3,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from backend.auth.deps import get_current_user, get_user_portfolio
 from backend.database.connection import get_db
-from backend.database.models import Holding
+from backend.database.models import Holding, User
 from backend.models.schemas import PriceQuote
 from backend.pricing.service import price_service
 from backend.services.portfolio_service import portfolio_service
@@ -16,8 +17,14 @@ router = APIRouter(prefix="/prices", tags=["prices"])
 def get_prices(
     force: bool = Query(False),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    holdings = db.query(Holding).filter(Holding.ticker.isnot(None)).all()
+    portfolio = get_user_portfolio(db, user)
+    holdings = (
+        db.query(Holding)
+        .filter(Holding.portfolio_id == portfolio.id, Holding.ticker.isnot(None))
+        .all()
+    )
     items = [
         {
             "ticker": h.ticker or "",
@@ -28,7 +35,6 @@ def get_prices(
         for h in holdings
         if h.ticker
     ]
-    # unique by ticker+exchange
     seen = set()
     unique = []
     for it in items:
@@ -45,6 +51,7 @@ def get_price(
     exchange: str = "NSE",
     force: bool = False,
     db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
 ):
     quote = price_service.get_quote(ticker, exchange=exchange, db=db, force=force)
     if not quote:
@@ -62,5 +69,12 @@ def get_price(
 
 
 @router.post("/refresh")
-def refresh_prices(force: bool = True, db: Session = Depends(get_db)):
-    return portfolio_service.refresh_prices_and_recs(db, force=force)
+def refresh_prices(
+    force: bool = True,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    return portfolio_service.refresh_prices_and_recs(
+        db, force=force, portfolio_id=portfolio.id, settings_id=user.id
+    )

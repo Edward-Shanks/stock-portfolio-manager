@@ -5,8 +5,9 @@ import json
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from backend.auth.deps import get_current_user, get_user_portfolio
 from backend.database.connection import get_db
-from backend.database.models import Holding, Recommendation
+from backend.database.models import Holding, Recommendation, User
 from backend.models.schemas import RecommendationOut
 from backend.services.portfolio_service import portfolio_service
 
@@ -14,9 +15,21 @@ router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
 
 @router.get("", response_model=list[RecommendationOut])
-def list_recommendations(db: Session = Depends(get_db)):
-    holdings = {h.id: h for h in db.query(Holding).all()}
-    recs = db.query(Recommendation).all()
+def list_recommendations(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    holdings = {
+        h.id: h
+        for h in db.query(Holding).filter(Holding.portfolio_id == portfolio.id).all()
+    }
+    holding_ids = list(holdings.keys())
+    recs = (
+        db.query(Recommendation).filter(Recommendation.holding_id.in_(holding_ids)).all()
+        if holding_ids
+        else []
+    )
     out = []
     for r in recs:
         h = holdings.get(r.holding_id)
@@ -41,7 +54,6 @@ def list_recommendations(db: Session = Depends(get_db)):
                 extras=extras,
             )
         )
-    # Also include holdings with inline recs but no Recommendation row
     rec_ids = {r.holding_id for r in recs}
     for hid, h in holdings.items():
         if hid not in rec_ids and h.status:
@@ -63,5 +75,11 @@ def list_recommendations(db: Session = Depends(get_db)):
 
 
 @router.post("/refresh")
-def refresh_recommendations(db: Session = Depends(get_db)):
-    return portfolio_service.refresh_prices_and_recs(db, force=True)
+def refresh_recommendations(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    return portfolio_service.refresh_prices_and_recs(
+        db, force=True, portfolio_id=portfolio.id, settings_id=user.id
+    )

@@ -3,8 +3,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from backend.auth.deps import get_current_user, get_user_portfolio
 from backend.database.connection import get_db
-from backend.database.models import Holding, Settings
+from backend.database.models import Holding, Settings, User
 from backend.models.schemas import SettingsOut, SettingsUpdate
 from backend.services.portfolio_service import portfolio_service
 
@@ -12,10 +13,14 @@ router = APIRouter(tags=["settings-reports"])
 
 
 @router.get("/settings", response_model=SettingsOut)
-def get_settings(db: Session = Depends(get_db)):
-    s = db.get(Settings, "default")
+def get_settings(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    get_user_portfolio(db, user)
+    s = db.get(Settings, user.id)
     if not s:
-        s = Settings(id="default")
+        s = Settings(id=user.id)
         db.add(s)
         db.commit()
         db.refresh(s)
@@ -23,10 +28,15 @@ def get_settings(db: Session = Depends(get_db)):
 
 
 @router.patch("/settings", response_model=SettingsOut)
-def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
-    s = db.get(Settings, "default")
+def update_settings(
+    payload: SettingsUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    get_user_portfolio(db, user)
+    s = db.get(Settings, user.id)
     if not s:
-        s = Settings(id="default")
+        s = Settings(id=user.id)
         db.add(s)
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(s, k, v)
@@ -36,9 +46,13 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
 
 
 @router.get("/reports")
-def get_reports(db: Session = Depends(get_db)):
-    summary = portfolio_service.summary(db)
-    holdings = db.query(Holding).all()
+def get_reports(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    summary = portfolio_service.summary(db, portfolio_id=portfolio.id, settings_id=user.id)
+    holdings = db.query(Holding).filter(Holding.portfolio_id == portfolio.id).all()
     return {
         "summary": summary,
         "holdings": [

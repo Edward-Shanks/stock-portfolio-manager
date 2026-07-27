@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   LayoutDashboard,
@@ -13,9 +13,11 @@ import {
   ChevronLeft,
   ChevronRight,
   CandlestickChart,
+  LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui-store";
+import { useAuthStore } from "@/store/auth-store";
 import { Button } from "@/components/ui/button";
 
 const NAV = [
@@ -29,8 +31,16 @@ const NAV = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
   const collapsed = useUIStore((s) => s.sidebarCollapsed);
   const setCollapsed = useUIStore((s) => s.setSidebarCollapsed);
+  const user = useAuthStore((s) => s.user);
+  const clearSession = useAuthStore((s) => s.clearSession);
+
+  const logout = () => {
+    clearSession();
+    router.replace("/login");
+  };
 
   return (
     <aside
@@ -76,7 +86,25 @@ export function Sidebar() {
         })}
       </nav>
 
-      <div className="border-t border-border/50 p-2">
+      <div className="space-y-2 border-t border-border/50 p-2">
+        {user && !collapsed && (
+          <div className="px-2 py-1">
+            <p className="truncate text-sm font-medium">{user.name}</p>
+            <p className="truncate text-[11px] text-muted-foreground">{user.email}</p>
+            <p className="mt-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+              {user.role}
+            </p>
+          </div>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn("w-full", collapsed ? "justify-center" : "justify-start gap-2")}
+          onClick={logout}
+        >
+          <LogOut className="h-4 w-4" />
+          {!collapsed && <span>Log out</span>}
+        </Button>
         <Button
           variant="ghost"
           size="sm"

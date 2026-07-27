@@ -1,17 +1,24 @@
 from __future__ import annotations
 
-import json
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from backend.auth.deps import get_current_user, get_user_portfolio
 from backend.database.connection import get_db
-from backend.database.models import Holding
+from backend.database.models import Holding, User
 from backend.models.schemas import HoldingOut, HoldingUpdate
 from backend.services.portfolio_service import portfolio_service
 
 router = APIRouter(prefix="/holdings", tags=["holdings"])
+
+
+def _owned_holding(db: Session, holding_id: str, portfolio_id: str) -> Holding:
+    h = db.get(Holding, holding_id)
+    if not h or h.portfolio_id != portfolio_id:
+        raise HTTPException(404, "Holding not found")
+    return h
 
 
 @router.get("", response_model=list[HoldingOut])
@@ -23,8 +30,10 @@ def list_holdings(
     asset_type: str | None = None,
     needs_review: bool | None = None,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    query = db.query(Holding)
+    portfolio = get_user_portfolio(db, user)
+    query = db.query(Holding).filter(Holding.portfolio_id == portfolio.id)
     if status:
         query = query.filter(Holding.status == status.upper())
     if sector:
@@ -54,18 +63,24 @@ def list_holdings(
 
 
 @router.get("/{holding_id}", response_model=HoldingOut)
-def get_holding(holding_id: str, db: Session = Depends(get_db)):
-    h = db.get(Holding, holding_id)
-    if not h:
-        raise HTTPException(404, "Holding not found")
-    return h
+def get_holding(
+    holding_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    return _owned_holding(db, holding_id, portfolio.id)
 
 
 @router.patch("/{holding_id}", response_model=HoldingOut)
-def update_holding(holding_id: str, payload: HoldingUpdate, db: Session = Depends(get_db)):
-    h = db.get(Holding, holding_id)
-    if not h:
-        raise HTTPException(404, "Holding not found")
+def update_holding(
+    holding_id: str,
+    payload: HoldingUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    h = _owned_holding(db, holding_id, portfolio.id)
     data = payload.model_dump(exclude_unset=True)
     for k, v in data.items():
         setattr(h, k, v)
@@ -81,10 +96,13 @@ def update_holding(holding_id: str, payload: HoldingUpdate, db: Session = Depend
 
 
 @router.delete("/{holding_id}")
-def delete_holding(holding_id: str, db: Session = Depends(get_db)):
-    h = db.get(Holding, holding_id)
-    if not h:
-        raise HTTPException(404, "Holding not found")
+def delete_holding(
+    holding_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    h = _owned_holding(db, holding_id, portfolio.id)
     db.delete(h)
     db.commit()
     return {"ok": True}
@@ -101,10 +119,12 @@ def create_holding(
     sector: str | None = None,
     notes: str | None = None,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
+    portfolio = get_user_portfolio(db, user)
     h = Holding(
         id=str(uuid.uuid4()),
-        portfolio_id="primary",
+        portfolio_id=portfolio.id,
         ticker=ticker.upper(),
         isin=isin,
         company_name=company_name,
@@ -119,6 +139,8 @@ def create_holding(
     db.add(h)
     db.commit()
     db.refresh(h)
-    portfolio_service.refresh_prices_and_recs(db, force=True)
+    portfolio_service.refresh_prices_and_recs(
+        db, force=True, portfolio_id=portfolio.id, settings_id=user.id
+    )
     db.refresh(h)
     return h

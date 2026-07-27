@@ -30,14 +30,23 @@ ALT_COL_MAP = {
 }
 
 MASTER_COL_MAP = {
-    "symbol": ["symbol", "symbols"],
-    "name": ["name of company", "company name", "name", "company"],
+    "symbol": ["symbol", "symbols", "ticker", "scrip", "scrip code", "scrip_code"],
+    "name": [
+        "name of company",
+        "name_of_company",
+        "company name",
+        "company_name",
+        "name",
+        "company",
+        "security name",
+        "security_name",
+    ],
     "series": ["series"],
-    "date_of_listing": ["date of listing", "listing date"],
-    "paid_up_value": ["paid up value", "paid-up value"],
-    "market_lot": ["market lot"],
-    "isin": ["isin number", "isin", "isin_number"],
-    "face_value": ["face value"],
+    "date_of_listing": ["date of listing", "listing date", "date_of_listing", "listing_date"],
+    "paid_up_value": ["paid up value", "paid-up value", "paid_up_value"],
+    "market_lot": ["market lot", "market_lot", "lot size", "lot_size"],
+    "isin": ["isin number", "isin", "isin_number", "isinnumber"],
+    "face_value": ["face value", "face_value"],
 }
 
 
@@ -255,6 +264,12 @@ class ImportService:
 
     def import_master(self, db: Session, content: bytes, filename: str | None = None) -> dict[str, Any]:
         df = self.parse_csv_bytes(content)
+        return self.import_master_dataframe(db, df, filename=filename)
+
+    def import_master_dataframe(
+        self, db: Session, df: pd.DataFrame, filename: str | None = None
+    ) -> dict[str, Any]:
+        df = _normalize_columns(df)
         cols = list(df.columns)
 
         resolved = {}
@@ -264,7 +279,10 @@ class ImportService:
                 resolved[key] = col
 
         if "isin" not in resolved or "symbol" not in resolved or "name" not in resolved:
-            raise ValueError("Master CSV must include SYMBOL, NAME OF COMPANY, and ISIN NUMBER")
+            raise ValueError(
+                "NSE master must include symbol, company name, and ISIN columns "
+                f"(got: {cols[:20]}{'…' if len(cols) > 20 else ''})"
+            )
 
         success = failed = 0
         for _, row in df.iterrows():
@@ -272,7 +290,7 @@ class ImportService:
                 isin = str(row[resolved["isin"]]).strip().upper()
                 symbol = str(row[resolved["symbol"]]).strip().upper()
                 name = str(row[resolved["name"]]).strip()
-                if not isin or isin == "NAN" or not symbol:
+                if not isin or isin == "NAN" or not symbol or symbol == "NAN":
                     failed += 1
                     continue
 
@@ -281,6 +299,8 @@ class ImportService:
                     if "series" in resolved and pd.notna(row[resolved["series"]])
                     else None
                 )
+                if series == "nan":
+                    series = None
                 existing = db.query(MasterStock).filter(MasterStock.isin == isin).first()
                 asset_type = _infer_asset_type(series, symbol)
                 payload = {

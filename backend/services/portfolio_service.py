@@ -38,9 +38,18 @@ SECTOR_COLORS = [
 
 
 class PortfolioService:
-    def refresh_prices_and_recs(self, db: Session, force: bool = False) -> dict[str, Any]:
-        settings = db.get(Settings, "default")
-        holdings = db.query(Holding).all()
+    def refresh_prices_and_recs(
+        self,
+        db: Session,
+        force: bool = False,
+        portfolio_id: str | None = None,
+        settings_id: str | None = None,
+    ) -> dict[str, Any]:
+        settings = db.get(Settings, settings_id or "default") or db.get(Settings, "default")
+        q = db.query(Holding)
+        if portfolio_id:
+            q = q.filter(Holding.portfolio_id == portfolio_id)
+        holdings = q.all()
         updated = 0
         failed = 0
 
@@ -139,10 +148,19 @@ class PortfolioService:
         db.commit()
         return {"updated": updated, "failed": failed, "total": len(holdings)}
 
-    def summary(self, db: Session) -> dict[str, Any]:
-        settings = db.get(Settings, "default")
-        portfolio = db.get(Portfolio, "primary")
-        holdings = db.query(Holding).all()
+    def summary(
+        self,
+        db: Session,
+        portfolio_id: str | None = None,
+        settings_id: str | None = None,
+    ) -> dict[str, Any]:
+        settings = db.get(Settings, settings_id or "default") or db.get(Settings, "default")
+        if portfolio_id:
+            portfolio = db.get(Portfolio, portfolio_id)
+            holdings = db.query(Holding).filter(Holding.portfolio_id == portfolio_id).all()
+        else:
+            portfolio = db.get(Portfolio, "primary")
+            holdings = db.query(Holding).all()
 
         invested = sum(h.invested or 0 for h in holdings)
         current = sum(h.current_value or h.invested or 0 for h in holdings)
@@ -268,7 +286,12 @@ class PortfolioService:
             "last_updated": last_updated,
         }
 
-    def delete_portfolio_data(self, db: Session, portfolio_id: str = "primary") -> dict[str, Any]:
+    def delete_portfolio_data(
+        self,
+        db: Session,
+        portfolio_id: str,
+        settings_id: str | None = None,
+    ) -> dict[str, Any]:
         """Remove holdings, recommendations, and watchlists. Keeps master + settings."""
         holding_ids = [
             hid
@@ -301,9 +324,12 @@ class PortfolioService:
         if portfolio:
             portfolio.cash = 0.0
 
-        settings = db.get(Settings, "default")
+        settings = db.get(Settings, settings_id) if settings_id else None
         if settings:
             settings.cash_balance = 0.0
+
+        # Recreate empty default watchlist
+        db.add(Watchlist(id=str(uuid.uuid4()), portfolio_id=portfolio_id, name="Default"))
 
         db.commit()
         return {

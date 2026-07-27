@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from backend.auth.deps import get_current_user, get_user_portfolio
 from backend.database.connection import get_db
-from backend.database.models import MasterStock, Watchlist, WatchlistItem
+from backend.database.models import MasterStock, User, Watchlist, WatchlistItem
 from backend.models.schemas import WatchlistOut
 from backend.pricing.service import price_service
 
@@ -39,6 +40,23 @@ class WatchlistItemUpdate(BaseModel):
     alert_buy_price: float | None = None
     alert_sell_price: float | None = None
     company_name: str | None = None
+
+
+def _owned_watchlist(db: Session, watchlist_id: str, portfolio_id: str) -> Watchlist:
+    wl = db.get(Watchlist, watchlist_id)
+    if not wl or wl.portfolio_id != portfolio_id:
+        raise HTTPException(404, "Bucket not found")
+    return wl
+
+
+def _owned_item(db: Session, item_id: str, portfolio_id: str) -> WatchlistItem:
+    item = db.get(WatchlistItem, item_id)
+    if not item:
+        raise HTTPException(404, "Item not found")
+    wl = db.get(Watchlist, item.watchlist_id)
+    if not wl or wl.portfolio_id != portfolio_id:
+        raise HTTPException(404, "Item not found")
+    return item
 
 
 def _enrich_item(item: WatchlistItem, db: Session, force: bool = False) -> dict:
@@ -112,10 +130,17 @@ def list_watchlists(
     enrich: bool = Query(False, description="Fetch live analytics for all items (slow)"),
     force: bool = Query(False),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    lists = db.query(Watchlist).order_by(Watchlist.created_at.asc()).all()
+    portfolio = get_user_portfolio(db, user)
+    lists = (
+        db.query(Watchlist)
+        .filter(Watchlist.portfolio_id == portfolio.id)
+        .order_by(Watchlist.created_at.asc())
+        .all()
+    )
     if not lists:
-        wl = Watchlist(id=str(uuid.uuid4()), portfolio_id="primary", name="Default")
+        wl = Watchlist(id=str(uuid.uuid4()), portfolio_id=portfolio.id, name="Default")
         db.add(wl)
         db.commit()
         db.refresh(wl)
@@ -144,10 +169,10 @@ def get_watchlist(
     watchlist_id: str,
     force: bool = Query(False),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    wl = db.get(Watchlist, watchlist_id)
-    if not wl:
-        raise HTTPException(404, "Bucket not found")
+    portfolio = get_user_portfolio(db, user)
+    wl = _owned_watchlist(db, watchlist_id, portfolio.id)
     items_out = [_enrich_item(item, db, force=force) for item in wl.items]
     return {
         "id": wl.id,
@@ -159,28 +184,45 @@ def get_watchlist(
 
 
 @router.post("")
-def create_watchlist(payload: WatchlistCreate, db: Session = Depends(get_db)):
+def create_watchlist(
+    payload: WatchlistCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
     name = payload.name.strip()
     if not name:
         raise HTTPException(400, "Bucket name is required")
-    existing = db.query(Watchlist).filter(Watchlist.name == name).first()
+    existing = (
+        db.query(Watchlist)
+        .filter(Watchlist.portfolio_id == portfolio.id, Watchlist.name == name)
+        .first()
+    )
     if existing:
         raise HTTPException(400, "A bucket with this name already exists")
-    wl = Watchlist(id=str(uuid.uuid4()), portfolio_id="primary", name=name)
+    wl = Watchlist(id=str(uuid.uuid4()), portfolio_id=portfolio.id, name=name)
     db.add(wl)
     db.commit()
     return {"id": wl.id, "name": wl.name, "item_count": 0, "max_items": MAX_BUCKET_SIZE}
 
 
 @router.patch("/{watchlist_id}")
-def rename_watchlist(watchlist_id: str, payload: WatchlistUpdate, db: Session = Depends(get_db)):
-    wl = db.get(Watchlist, watchlist_id)
-    if not wl:
-        raise HTTPException(404, "Bucket not found")
+def rename_watchlist(
+    watchlist_id: str,
+    payload: WatchlistUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    wl = _owned_watchlist(db, watchlist_id, portfolio.id)
     name = payload.name.strip()
     clash = (
         db.query(Watchlist)
-        .filter(Watchlist.name == name, Watchlist.id != watchlist_id)
+        .filter(
+            Watchlist.portfolio_id == portfolio.id,
+            Watchlist.name == name,
+            Watchlist.id != watchlist_id,
+        )
         .first()
     )
     if clash:
@@ -191,11 +233,14 @@ def rename_watchlist(watchlist_id: str, payload: WatchlistUpdate, db: Session = 
 
 
 @router.delete("/{watchlist_id}")
-def delete_watchlist(watchlist_id: str, db: Session = Depends(get_db)):
-    wl = db.get(Watchlist, watchlist_id)
-    if not wl:
-        raise HTTPException(404, "Bucket not found")
-    count = db.query(Watchlist).count()
+def delete_watchlist(
+    watchlist_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    wl = _owned_watchlist(db, watchlist_id, portfolio.id)
+    count = db.query(Watchlist).filter(Watchlist.portfolio_id == portfolio.id).count()
     if count <= 1:
         raise HTTPException(400, "At least one watchlist bucket is required")
     db.delete(wl)
@@ -204,10 +249,14 @@ def delete_watchlist(watchlist_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/{watchlist_id}/items")
-def add_item(watchlist_id: str, payload: WatchlistItemCreate, db: Session = Depends(get_db)):
-    wl = db.get(Watchlist, watchlist_id)
-    if not wl:
-        raise HTTPException(404, "Bucket not found")
+def add_item(
+    watchlist_id: str,
+    payload: WatchlistItemCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    wl = _owned_watchlist(db, watchlist_id, portfolio.id)
     if len(wl.items) >= MAX_BUCKET_SIZE:
         raise HTTPException(400, f"Bucket limit reached ({MAX_BUCKET_SIZE} stocks)")
 
@@ -246,10 +295,14 @@ def add_item(watchlist_id: str, payload: WatchlistItemCreate, db: Session = Depe
 
 
 @router.patch("/items/{item_id}")
-def update_item(item_id: str, payload: WatchlistItemUpdate, db: Session = Depends(get_db)):
-    item = db.get(WatchlistItem, item_id)
-    if not item:
-        raise HTTPException(404, "Item not found")
+def update_item(
+    item_id: str,
+    payload: WatchlistItemUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    item = _owned_item(db, item_id, portfolio.id)
     data = payload.model_dump(exclude_unset=True)
     for k, v in data.items():
         setattr(item, k, v)
@@ -259,10 +312,13 @@ def update_item(item_id: str, payload: WatchlistItemUpdate, db: Session = Depend
 
 
 @router.delete("/items/{item_id}")
-def delete_item(item_id: str, db: Session = Depends(get_db)):
-    item = db.get(WatchlistItem, item_id)
-    if not item:
-        raise HTTPException(404, "Item not found")
+def delete_item(
+    item_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    item = _owned_item(db, item_id, portfolio.id)
     db.delete(item)
     db.commit()
     return {"ok": True}

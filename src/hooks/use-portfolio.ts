@@ -141,6 +141,41 @@ export function useImportMaster() {
   });
 }
 
+export function useMasterStatus() {
+  return useQuery({
+    queryKey: ["master-status"],
+    queryFn: () =>
+      api.get<{
+        configured: boolean;
+        count: number;
+        ready: boolean;
+        last_import: {
+          filename: string | null;
+          success_rows: number;
+          failed_rows: number;
+          total_rows: number;
+          created_at: string | null;
+          message: string | null;
+        } | null;
+      }>("/import/master/status"),
+  });
+}
+
+export function useSyncMasterFromAzure() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (force = true) =>
+      api.post<{
+        success: number;
+        failed: number;
+        total: number;
+        skipped?: boolean;
+        source?: string;
+      }>(`/import/master/sync?force=${force}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["master-status"] }),
+  });
+}
+
 export function useUpdateHolding() {
   const qc = useQueryClient();
   return useMutation({
