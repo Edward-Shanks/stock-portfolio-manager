@@ -7,7 +7,8 @@ Premium local-first Indian equity portfolio decision-support dashboard.
 Monitor portfolio value, live P&L, and get hold/sell/buy recommendations.
 **No trade execution.** Role-based multi-user (admin/user); each user has isolated holdings, watchlists, settings, and analysis. Everything local.
 
-See `10-auth-roles.md` for login, JWT, and data scoping.
+NSE master (ISIN mapping) is shared from Azure parquet — see `11-azure-nse-master.md`.
+Auth: see `10-auth-roles.md`.
 
 ## Stack
 
