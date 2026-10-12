@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.database.models import Holding, MasterStock, Portfolio, Recommendation, Settings, Watchlist, WatchlistItem
 from backend.pricing.service import price_service
 from backend.recommendation_engine.engine import recommendation_engine
+from backend.research.technicals import get_momentum_signals
 from backend.services.market_cap import classify_market_cap
 
 
@@ -117,6 +118,15 @@ class PortfolioService:
                             if fund.get("market_cap") is not None:
                                 master.market_cap = fund["market_cap"]
 
+                # RSI / SMA from research technicals (feeds SELL_NOW / ACCUMULATE rules)
+                momentum = {"rsi": None, "sma20": None}
+                if (h.asset_type or "EQUITY").upper() in {"EQUITY", "ETF"}:
+                    momentum = get_momentum_signals(
+                        h.ticker,
+                        h.exchange or "NSE",
+                        force=force,
+                    )
+
                 rec = recommendation_engine.evaluate(
                     avg_buy=h.avg_buy_price,
                     current_price=ltp,
@@ -129,6 +139,8 @@ class PortfolioService:
                     week52_high=quote.get("week52_high"),
                     week52_low=quote.get("week52_low"),
                     previous_close=quote.get("previous_close"),
+                    sma20=momentum.get("sma20"),
+                    rsi=momentum.get("rsi"),
                     needs_confirmation=h.needs_confirmation,
                     ticker=h.ticker,
                 )

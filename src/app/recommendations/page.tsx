@@ -234,6 +234,18 @@ export default function RecommendationsPage() {
                       {formatINR(r.new_avg_price)}
                     </p>
                   </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">RSI</p>
+                    <p className="font-medium tabular-nums">
+                      {r.extras?.rsi != null ? formatNumber(Number(r.extras.rsi), 1) : "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">SMA20</p>
+                    <p className="font-medium tabular-nums">
+                      {r.extras?.sma20 != null ? formatINR(Number(r.extras.sma20)) : "—"}
+                    </p>
+                  </div>
                 </div>
               </CardContent>
             </Card>

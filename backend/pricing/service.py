@@ -11,6 +11,7 @@ import yfinance as yf
 from sqlalchemy.orm import Session
 
 from backend.database.models import PriceCache, Settings
+from backend.market.nse_client import nse_client
 
 
 class PriceService:
@@ -53,7 +54,21 @@ class PriceService:
                     quote["cached"] = True
                     return quote
 
-        quote = self._fetch_yfinance(ticker, exchange)
+        quote = None
+        # India equities: prefer NSE live JSON, then Yahoo
+        if (asset_type or "EQUITY").upper() in {"EQUITY", "ETF"} and exchange.upper() in {
+            "NSE",
+            "NS",
+            "",
+        }:
+            try:
+                quote = nse_client.equity_quote(ticker)
+            except Exception:
+                quote = None
+
+        if quote is None:
+            quote = self._fetch_yfinance(ticker, exchange)
+
         if quote is None:
             return None
 

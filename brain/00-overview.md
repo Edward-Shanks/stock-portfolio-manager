@@ -26,8 +26,11 @@ Yahoo sector / industry / market cap: see `12-yahoo-fundamentals.md`.
 
 ## Ports
 
-- Frontend: `http://localhost:3000`
-- Backend: `http://localhost:8000`
+Configured in project root `.env` (defaults):
+
+- Frontend: `http://localhost:3005` (`FRONTEND_PORT` / `PORT`)
+- Backend: `http://127.0.0.1:8005` (`BACKEND_PORT`)
+- API URL for browser: `NEXT_PUBLIC_API_URL`
 
 ## Status Enums
 

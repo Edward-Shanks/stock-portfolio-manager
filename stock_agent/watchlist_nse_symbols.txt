@@ -1,0 +1,14 @@
+# For shareholding_tracker.py — plain NSE symbols, NO .NS suffix
+# (this is different from watchlist.txt, which uses the yfinance .NS format)
+# Lines starting with # are ignored. Edit this freely.
+
+RELIANCE
+TCS
+INFY
+HDFCBANK
+ICICIBANK
+TATAMOTORS
+SBIN
+LT
+BAJFINANCE
+ITC

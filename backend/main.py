@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -21,9 +22,11 @@ from backend.api import (
     auth,
     holdings,
     import_routes,
+    market,
     portfolio,
     prices,
     recommendations,
+    research,
     settings_reports,
     watchlist,
 )
@@ -32,6 +35,18 @@ from backend.services.azure_nse import ensure_nse_master
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("stock_watcher")
+
+
+def _cors_origins() -> list[str]:
+    explicit = os.getenv("FRONTEND_ORIGIN", "").strip()
+    port = os.getenv("FRONTEND_PORT", "3005").strip() or "3005"
+    origins = [
+        f"http://localhost:{port}",
+        f"http://127.0.0.1:{port}",
+    ]
+    if explicit and explicit not in origins:
+        origins.append(explicit)
+    return origins
 
 
 @asynccontextmanager
@@ -54,10 +69,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -71,6 +83,8 @@ app.include_router(recommendations.router)
 app.include_router(portfolio.router)
 app.include_router(settings_reports.router)
 app.include_router(watchlist.router)
+app.include_router(research.router)
+app.include_router(market.router)
 
 
 @app.get("/health")

@@ -1,7 +1,15 @@
-import httpx
+import os
 from pathlib import Path
 
-base = "http://127.0.0.1:8000"
+import httpx
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+
+host = os.getenv("BACKEND_HOST", "127.0.0.1").strip() or "127.0.0.1"
+port = os.getenv("BACKEND_PORT", "8005").strip() or "8005"
+base = f"http://{host}:{port}"
 print(httpx.get(f"{base}/health").json())
 
 for path, endpoint in [

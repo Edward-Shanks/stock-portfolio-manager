@@ -14,6 +14,8 @@ import {
   ChevronRight,
   CandlestickChart,
   LogOut,
+  Radar,
+  Zap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui-store";
@@ -24,6 +26,8 @@ const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/holdings", label: "Holdings", icon: Layers },
   { href: "/recommendations", label: "Recommendations", icon: Lightbulb },
+  { href: "/swing", label: "Swing Desk", icon: Zap },
+  { href: "/screener", label: "Screener", icon: Radar },
   { href: "/watchlist", label: "Watchlist", icon: Eye },
   { href: "/reports", label: "Reports", icon: FileBarChart2 },
   { href: "/settings", label: "Settings", icon: Settings },

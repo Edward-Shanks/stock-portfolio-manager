@@ -2,12 +2,12 @@
 
 ## Start order
 
-1. Backend on 8000
-2. Frontend on 3000
+1. Backend (`npm run backend` — port from `.env` `BACKEND_PORT`, default 8005)
+2. Frontend (`npm run dev` — port from `.env` `PORT` / `FRONTEND_PORT`, default 3005)
 
 ## Auth
 
-1. Open `http://localhost:3000/login`
+1. Open `http://localhost:3005/login` (or your `FRONTEND_PORT`)
 2. Default admin: `admin@example.com` / `admin123` (seeded on first backend boot)
 3. Register creates a new user with their own empty portfolio
 4. Admins manage users under Settings → Users

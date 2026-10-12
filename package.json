@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/run-frontend.mjs dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/run-frontend.mjs start",
     "lint": "eslint",
-    "backend": "backend\\.venv\\Scripts\\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000",
-    "backend:unix": "backend/.venv/bin/python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000",
+    "backend": "backend\\.venv\\Scripts\\python.exe -m backend.run_server",
+    "backend:unix": "backend/.venv/bin/python -m backend.run_server",
     "dev:all": "echo Start backend with npm run backend in another terminal, then npm run dev"
   },
   "dependencies": {

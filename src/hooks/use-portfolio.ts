@@ -10,6 +10,8 @@ import type {
   PortfolioSummary,
   Recommendation,
   SellCalcResponse,
+  ScreenerResponse,
+  SwingDeskResponse,
   Watchlist,
 } from "@/types";
 import { useUIStore } from "@/store/ui-store";
@@ -87,6 +89,38 @@ export function useWatchlistBucket(id: string | null) {
     queryFn: () => api.get<Watchlist>(`/watchlist/${id}`),
     enabled: !!id,
     staleTime: 60_000,
+  });
+}
+
+export function useScreenTickers() {
+  return useMutation({
+    mutationFn: (body: { tickers: string[]; exchange?: string; top?: number | null }) =>
+      api.post<ScreenerResponse>("/research/screen", {
+        tickers: body.tickers,
+        exchange: body.exchange || "NSE",
+        top: body.top ?? null,
+      }),
+  });
+}
+
+export function useSwingDesk() {
+  return useMutation({
+    mutationFn: (body: {
+      tickers: string[];
+      exchange?: string;
+      take_profit_pcts?: number[];
+      stop_pct?: number;
+      max_hold_days?: number;
+      bias_filter?: string | null;
+    }) =>
+      api.post<SwingDeskResponse>("/research/swing", {
+        tickers: body.tickers,
+        exchange: body.exchange || "NSE",
+        take_profit_pcts: body.take_profit_pcts || [2, 3, 5],
+        stop_pct: body.stop_pct ?? 2.5,
+        max_hold_days: body.max_hold_days ?? 7,
+        bias_filter: body.bias_filter || null,
+      }),
   });
 }
 

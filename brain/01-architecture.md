@@ -4,7 +4,7 @@
 
 ```
 Browser (Next.js)
-  → REST /api proxy or direct → FastAPI :8000
+  → REST /api proxy or direct → FastAPI (:BACKEND_PORT from .env)
     → SQLAlchemy / SQLite (data/stock_watcher.db)
     → PriceService (yfinance → .NS → .BO, mfapi.in)
     → RecommendationEngine

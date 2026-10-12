@@ -39,12 +39,21 @@ def download_nse_parquet() -> bytes:
 
     try:
         client = BlobServiceClient.from_connection_string(cfg["connection_string"])
+        container = client.get_container_client(cfg["container"])
+        if not container.exists():
+            raise ValueError(
+                f"Azure container not found: '{cfg['container']}'. "
+                "Create it in the storage account or fix AZURE_CONTAINER_NAME in .env."
+            )
         blob = client.get_blob_client(container=cfg["container"], blob=cfg["blob_path"])
         if not blob.exists():
             raise ValueError(
-                f"Blob not found: {cfg['container']}/{cfg['blob_path']}"
+                f"Blob not found: {cfg['container']}/{cfg['blob_path']}. "
+                "Upload nse_database.parquet or fix AZURE_BLOB_PATH in .env."
             )
         return blob.download_blob().readall()
+    except ValueError:
+        raise
     except AzureError as e:
         raise ValueError(f"Azure download failed: {e}") from e
 
@@ -106,6 +115,14 @@ def ensure_nse_master(db: Session) -> dict[str, Any] | None:
             result.get("failed"),
         )
         return result
+    except ValueError as e:
+        # Expected misconfig (missing container/blob) — warn, don't dump traceback
+        logger.warning(
+            "NSE master auto-sync skipped: %s. "
+            "App will keep running. Import CSV via Reports, or fix Azure container/blob.",
+            e,
+        )
+        return None
     except Exception:
-        logger.exception("NSE master auto-sync failed")
+        logger.exception("NSE master auto-sync failed unexpectedly")
         return None

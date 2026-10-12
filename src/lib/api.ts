@@ -1,6 +1,6 @@
 import { getAuthToken, useAuthStore } from "@/store/auth-store";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8005";
 
 export class ApiError extends Error {
   status: number;

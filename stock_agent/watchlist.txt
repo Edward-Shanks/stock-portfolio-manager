@@ -1,0 +1,14 @@
+# Your personal watchlist — one NSE symbol per line, with .NS suffix
+# (use .BO for BSE-only listed stocks)
+# Lines starting with # are ignored. Edit this freely.
+
+RELIANCE.NS
+TCS.NS
+INFY.NS
+HDFCBANK.NS
+ICICIBANK.NS
+TATAMOTORS.NS
+SBIN.NS
+LT.NS
+BAJFINANCE.NS
+ITC.NS

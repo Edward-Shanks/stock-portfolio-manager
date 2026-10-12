@@ -40,7 +40,7 @@ export default function OverviewPage() {
       {isError && (
         <Card className="border-amber-500/40">
           <CardContent className="p-4 text-sm text-amber-400">
-            Backend unreachable. Start FastAPI on port 8000 (`npm run backend`).
+            Backend unreachable. Start FastAPI (`npm run backend`, port from .env).
           </CardContent>
         </Card>
       )}

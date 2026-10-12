@@ -208,3 +208,69 @@ export interface Recommendation {
   reasoning: string | null;
   extras?: Record<string, unknown> | null;
 }
+
+export interface ScreenerResult {
+  symbol: string;
+  ticker: string;
+  exchange: string;
+  company?: string | null;
+  score: number | null;
+  close?: number | null;
+  trend?: string | null;
+  rsi_14?: number | null;
+  return_1m_pct?: number | null;
+  return_3m_pct?: number | null;
+  suggested_entry_near?: number | null;
+  suggested_stop_loss?: number | null;
+  suggested_target?: number | null;
+  reasons?: string;
+  risk_flags?: string;
+  error?: string;
+}
+
+export interface ScreenerResponse {
+  count: number;
+  results: ScreenerResult[];
+  disclaimer: string;
+}
+
+export interface SwingTarget {
+  label: string;
+  pct: number;
+  price: number;
+}
+
+export interface SwingCard {
+  symbol?: string;
+  ticker: string;
+  exchange?: string;
+  company?: string | null;
+  ltp?: number | null;
+  bias: "LONG" | "WAIT" | "AVOID" | string;
+  setup_score?: number | null;
+  action?: string;
+  buy_zone_low?: number | null;
+  buy_zone_high?: number | null;
+  planned_entry?: number | null;
+  stop_loss?: number | null;
+  stop_pct?: number | null;
+  targets?: SwingTarget[];
+  hold_days_hint?: string;
+  max_hold_days?: number;
+  trend?: string | null;
+  rsi_14?: number | null;
+  return_1m_pct?: number | null;
+  reasons?: string[];
+  risk_flags?: string[];
+  error?: string;
+}
+
+export interface SwingDeskResponse {
+  count: number;
+  style: string;
+  take_profit_pcts: number[];
+  stop_pct: number;
+  max_hold_days: number;
+  results: SwingCard[];
+  disclaimer: string;
+}
