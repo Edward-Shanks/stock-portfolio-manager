@@ -29,7 +29,10 @@ type HoldingRow = {
 
 function ReportsContent() {
   const searchParams = useSearchParams();
-  const defaultTab = searchParams.get("tab") === "import" ? "import" : "exports";
+  const tabParam = searchParams.get("tab");
+  // Legacy ?tab=trading redirects into Import data (trading file lives there now)
+  const defaultTab =
+    tabParam === "import" || tabParam === "trading" ? "import" : "exports";
   const { data, isLoading } = useReports();
   const holdings = (data?.holdings as HoldingRow[]) || [];
   const summary = data?.summary as Record<string, number> | undefined;
@@ -99,7 +102,7 @@ function ReportsContent() {
       <div>
         <h1 className="font-heading text-3xl tracking-tight">Reports</h1>
         <p className="text-sm text-muted-foreground">
-          Import holdings / NSE master, and export portfolio reports
+          Import holdings, watchlist, trading files / NSE master, and export portfolio reports
         </p>
       </div>
 

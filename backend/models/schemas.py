@@ -228,9 +228,37 @@ class ImportPreviewResponse(BaseModel):
     rows: list[ImportPreviewRow]
 
 
+class WatchlistImportPreviewRow(BaseModel):
+    row: int
+    finance_instrument_id: str | None = None  # optional BSE / Groww scrip code
+    isin: str | None = None  # real ISIN (isin_number)
+    ticker: str | None = None
+    company_name: str | None = None
+    exchange: str | None = "NSE"
+    matched: bool = False
+    status: str = "ok"
+    message: str | None = None
+    duplicate: bool = False
+    duplicate_in_file: bool = False
+    duplicate_on_portal: bool = False
+
+
+class WatchlistImportPreviewResponse(BaseModel):
+    total: int
+    matched: int
+    unmatched: int
+    duplicates: int
+    file_duplicates: int = 0
+    portal_duplicates: int = 0
+    importable: int = 0
+    buckets_needed: int = 0
+    rows: list[WatchlistImportPreviewRow]
+
+
 class WatchlistItemOut(BaseModel):
     id: str
     ticker: str
+    finance_instrument_id: str | None = None  # optional BSE / Finance Instrument ID
     isin: str | None = None
     company_name: str | None = None
     exchange: str = "NSE"

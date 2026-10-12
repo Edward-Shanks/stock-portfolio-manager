@@ -49,7 +49,7 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "relative z-20 flex h-screen flex-col border-r border-border/50 bg-sidebar/80 backdrop-blur-2xl transition-all duration-300",
+        "relative z-20 flex h-full shrink-0 flex-col overflow-y-auto border-r border-border/50 bg-sidebar/80 backdrop-blur-2xl transition-all duration-300",
         collapsed ? "w-[72px]" : "w-60"
       )}
     >

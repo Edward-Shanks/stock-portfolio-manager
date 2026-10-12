@@ -78,6 +78,8 @@ npm run dev
 
 Optional Azure NSE master vars: `.env.example` and `brain/11-azure-nse-master.md`.
 
+**Users YAML:** Copy `config/users.example.yaml` → `config/users.yaml` (gitignored). Admin → Settings → **Users config (YAML)** to sync, export, or upload. See `brain/14-users-yaml-config.md`.
+
 ## Features
 
 | Area | What you get |
@@ -90,7 +92,7 @@ Optional Azure NSE master vars: `.env.example` and `brain/11-azure-nse-master.md
 | Stock report | `/stock/TICKER` — technical + fundamental scores, peers, news, buy/sell explanation |
 | Watchlist | Buckets, H/L ranges, alerts |
 | Reports | Import + CSV / Excel / PDF |
-| Settings | Thresholds, cache TTL, cash; admin users |
+| Settings | Thresholds, cache TTL, cash; admin users; **YAML** sync for users/holdings/watchlists |
 
 ## Architecture
 

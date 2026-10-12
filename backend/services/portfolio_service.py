@@ -60,14 +60,15 @@ class PortfolioService:
                 continue
 
             quote = None
-            if h.ticker:
+            if h.ticker or h.isin:
                 quote = price_service.get_quote(
-                    ticker=h.ticker,
+                    ticker=h.ticker or "",
                     exchange=h.exchange or "NSE",
                     scheme_code=h.scheme_code,
                     asset_type=h.asset_type or "EQUITY",
                     db=db,
                     force=force,
+                    isin=h.isin,
                 )
 
             if quote:
@@ -347,17 +348,22 @@ class PortfolioService:
             "last_updated": last_updated,
         }
 
-    def delete_portfolio_data(
+    def _holding_ids(self, db: Session, portfolio_id: str) -> list[str]:
+        return [
+            hid
+            for (hid,) in db.query(Holding.id).filter(Holding.portfolio_id == portfolio_id).all()
+        ]
+
+    def delete_holdings(
         self,
         db: Session,
         portfolio_id: str,
         settings_id: str | None = None,
+        *,
+        commit: bool = True,
     ) -> dict[str, Any]:
-        """Remove holdings, recommendations, and watchlists. Keeps master + settings."""
-        holding_ids = [
-            hid
-            for (hid,) in db.query(Holding.id).filter(Holding.portfolio_id == portfolio_id).all()
-        ]
+        """Permanently remove holdings (and their recommendation rows). Resets cash."""
+        holding_ids = self._holding_ids(db, portfolio_id)
         deleted_recs = 0
         if holding_ids:
             deleted_recs = (
@@ -371,8 +377,52 @@ class PortfolioService:
             .delete(synchronize_session=False)
         )
 
+        portfolio = db.get(Portfolio, portfolio_id)
+        if portfolio:
+            portfolio.cash = 0.0
+        settings = db.get(Settings, settings_id) if settings_id else None
+        if settings:
+            settings.cash_balance = 0.0
+
+        if commit:
+            db.commit()
+        return {
+            "ok": True,
+            "deleted_holdings": deleted_holdings,
+            "deleted_recommendations": deleted_recs,
+        }
+
+    def delete_recommendations(
+        self,
+        db: Session,
+        portfolio_id: str,
+        *,
+        commit: bool = True,
+    ) -> dict[str, Any]:
+        """Permanently remove recommendation rows for this portfolio's holdings."""
+        holding_ids = self._holding_ids(db, portfolio_id)
+        deleted_recs = 0
+        if holding_ids:
+            deleted_recs = (
+                db.query(Recommendation)
+                .filter(Recommendation.holding_id.in_(holding_ids))
+                .delete(synchronize_session=False)
+            )
+        if commit:
+            db.commit()
+        return {"ok": True, "deleted_recommendations": deleted_recs}
+
+    def delete_watchlists(
+        self,
+        db: Session,
+        portfolio_id: str,
+        *,
+        commit: bool = True,
+    ) -> dict[str, Any]:
+        """Permanently remove all watchlist buckets/items; recreate empty Default."""
         watchlists = db.query(Watchlist).filter(Watchlist.portfolio_id == portfolio_id).all()
         deleted_watch_items = 0
+        deleted_buckets = 0
         for wl in watchlists:
             deleted_watch_items += (
                 db.query(WatchlistItem)
@@ -380,24 +430,33 @@ class PortfolioService:
                 .delete(synchronize_session=False)
             )
             db.delete(wl)
+            deleted_buckets += 1
 
-        portfolio = db.get(Portfolio, portfolio_id)
-        if portfolio:
-            portfolio.cash = 0.0
-
-        settings = db.get(Settings, settings_id) if settings_id else None
-        if settings:
-            settings.cash_balance = 0.0
-
-        # Recreate empty default watchlist
         db.add(Watchlist(id=str(uuid.uuid4()), portfolio_id=portfolio_id, name="Default"))
+        if commit:
+            db.commit()
+        return {
+            "ok": True,
+            "deleted_watchlist_items": deleted_watch_items,
+            "deleted_watchlists": deleted_buckets,
+        }
 
+    def delete_portfolio_data(
+        self,
+        db: Session,
+        portfolio_id: str,
+        settings_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Remove holdings, recommendations, and watchlists. Keeps master + settings."""
+        holdings = self.delete_holdings(db, portfolio_id, settings_id, commit=False)
+        watch = self.delete_watchlists(db, portfolio_id, commit=False)
         db.commit()
         return {
             "ok": True,
-            "deleted_holdings": deleted_holdings,
-            "deleted_recommendations": deleted_recs,
-            "deleted_watchlist_items": deleted_watch_items,
+            "deleted_holdings": holdings["deleted_holdings"],
+            "deleted_recommendations": holdings["deleted_recommendations"],
+            "deleted_watchlist_items": watch["deleted_watchlist_items"],
+            "deleted_watchlists": watch["deleted_watchlists"],
         }
 
 

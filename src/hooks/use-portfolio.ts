@@ -13,6 +13,7 @@ import type {
   ScreenerResponse,
   SwingDeskResponse,
   Watchlist,
+  WatchlistImportPreviewResponse,
 } from "@/types";
 import { useUIStore } from "@/store/ui-store";
 
@@ -21,6 +22,7 @@ export function usePortfolioSummary() {
     queryKey: ["portfolio-summary"],
     queryFn: () => api.get<PortfolioSummary>("/portfolio/summary"),
     refetchInterval: 60_000,
+    refetchOnMount: "always",
   });
 }
 
@@ -37,6 +39,7 @@ export function useHoldings(params?: {
   return useQuery({
     queryKey: ["holdings", params],
     queryFn: () => api.get<Holding[]>(`/holdings${qs ? `?${qs}` : ""}`),
+    refetchOnMount: "always",
   });
 }
 
@@ -80,16 +83,35 @@ export function useWatchlists() {
   return useQuery({
     queryKey: ["watchlists"],
     queryFn: () => api.get<Watchlist[]>("/watchlist"),
+    staleTime: 60_000,
   });
 }
 
 export function useWatchlistBucket(id: string | null) {
-  return useQuery({
-    queryKey: ["watchlist-bucket", id],
-    queryFn: () => api.get<Watchlist>(`/watchlist/${id}`),
+  // Instant shell (tickers/alerts only) so the table paints immediately
+  const shell = useQuery({
+    queryKey: ["watchlist-bucket-shell", id],
+    queryFn: () => api.get<Watchlist>(`/watchlist/${id}?enrich=false`),
     enabled: !!id,
     staleTime: 60_000,
   });
+
+  // Full analytics (LTP + ranges) — parallel + SQLite-cached on the server
+  const full = useQuery({
+    queryKey: ["watchlist-bucket", id],
+    queryFn: () => api.get<Watchlist>(`/watchlist/${id}`),
+    enabled: !!id,
+    staleTime: 45_000,
+    refetchInterval: 90_000,
+    placeholderData: (previous) => previous ?? shell.data,
+  });
+
+  return {
+    ...full,
+    data: full.data ?? shell.data,
+    isLoading: !shell.data && !full.data && (shell.isLoading || full.isLoading),
+    isFetching: full.isFetching || shell.isFetching,
+  };
 }
 
 export function useScreenTickers() {
@@ -175,6 +197,35 @@ export function useImportMaster() {
   });
 }
 
+export function usePreviewWatchlist() {
+  return useMutation({
+    mutationFn: (file: File) =>
+      api.upload<WatchlistImportPreviewResponse>("/import/watchlist/preview", file),
+  });
+}
+
+export function useImportWatchlist() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (rows: unknown[]) => {
+      const form = new FormData();
+      form.append("rows_json", JSON.stringify(rows));
+      form.append("skip_duplicates", "true");
+      return api.post<{
+        success: number;
+        failed: number;
+        skipped: number;
+        watchlist_id: string;
+        watchlist_name: string;
+      }>("/import/watchlist", form);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
+    },
+  });
+}
+
 export function useMasterStatus() {
   return useQuery({
     queryKey: ["master-status"],
@@ -183,6 +234,8 @@ export function useMasterStatus() {
         configured: boolean;
         count: number;
         ready: boolean;
+        local_csv_exists?: boolean;
+        local_csv_path?: string;
         last_import: {
           filename: string | null;
           success_rows: number;
@@ -210,6 +263,22 @@ export function useSyncMasterFromAzure() {
   });
 }
 
+export function useSyncMasterFromLocal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (force = true) =>
+      api.post<{
+        success: number;
+        failed: number;
+        total: number;
+        skipped?: boolean;
+        source?: string;
+        path?: string;
+      }>(`/import/master/sync-local?force=${force}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["master-status"] }),
+  });
+}
+
 export function useUpdateHolding() {
   const qc = useQueryClient();
   return useMutation({
@@ -230,6 +299,37 @@ export function useDeleteHolding() {
   });
 }
 
+export type DangerDeleteScope = "holdings" | "watchlists" | "recommendations";
+
+export function useDeletePortfolioScope() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (scope: DangerDeleteScope) =>
+      api.delete<{
+        ok: boolean;
+        deleted_holdings?: number;
+        deleted_recommendations?: number;
+        deleted_watchlist_items?: number;
+        deleted_watchlists?: number;
+      }>(`/portfolio/data/${scope}`),
+    onSuccess: (_data, scope) => {
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+      qc.invalidateQueries({ queryKey: ["reports"] });
+      if (scope === "holdings") {
+        qc.invalidateQueries({ queryKey: ["holdings"] });
+        qc.invalidateQueries({ queryKey: ["recommendations"] });
+        qc.invalidateQueries({ queryKey: ["settings"] });
+      } else if (scope === "watchlists") {
+        qc.invalidateQueries({ queryKey: ["watchlists"] });
+        qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
+      } else {
+        qc.invalidateQueries({ queryKey: ["recommendations"] });
+      }
+    },
+  });
+}
+
+/** @deprecated Prefer useDeletePortfolioScope */
 export function useDeletePortfolioData() {
   const qc = useQueryClient();
   return useMutation({
@@ -248,5 +348,69 @@ export function useDeletePortfolioData() {
       qc.invalidateQueries({ queryKey: ["reports"] });
       qc.invalidateQueries({ queryKey: ["settings"] });
     },
+  });
+}
+
+export interface UsersYamlSyncResult {
+  users_created: number;
+  users_updated: number;
+  holdings_added: number;
+  holdings_updated: number;
+  holdings_removed: number;
+  watchlist_items_added: number;
+  watchlist_items_skipped: number;
+  errors: string[];
+}
+
+export function useUsersConfigStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: ["users-config-status"],
+    queryFn: () =>
+      api.get<{
+        path: string;
+        exists: boolean;
+        example_path: string;
+        user_count: number;
+        last_sync: {
+          created_at: string | null;
+          message: string | null;
+          filename: string | null;
+        } | null;
+      }>("/auth/users/config/status"),
+    enabled,
+  });
+}
+
+export function useSyncUsersYamlFromFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<UsersYamlSyncResult>("/auth/users/config/sync"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["users-config-status"] });
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+    },
+  });
+}
+
+export function useSyncUsersYamlUpload() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => api.upload<UsersYamlSyncResult>("/auth/users/config/sync/upload", file),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["users-config-status"] });
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+    },
+  });
+}
+
+export function useSaveUsersYamlToServer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => api.upload<{ ok: boolean; path: string }>("/auth/users/config/save", file),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["users-config-status"] }),
   });
 }

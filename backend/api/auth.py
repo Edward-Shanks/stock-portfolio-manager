@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from backend.auth.deps import ensure_user_workspace, get_current_user, require_admin
 from backend.auth.security import create_access_token, hash_password, verify_password
 from backend.database.connection import get_db
-from backend.database.models import User
+from backend.database.models import Portfolio, Settings, User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -48,6 +48,14 @@ class AdminCreateUser(BaseModel):
     role: str = Field(default="user", pattern="^(admin|user)$")
 
 
+class AdminUpdateUser(BaseModel):
+    email: EmailStr | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    password: str | None = Field(default=None, min_length=6, max_length=128)
+    role: str | None = Field(default=None, pattern="^(admin|user)$")
+    is_active: bool | None = None
+
+
 @router.post("/register", response_model=TokenResponse)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     email = payload.email.lower().strip()
@@ -76,8 +84,9 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     email = payload.email.lower().strip()
+    password = payload.password.strip() if isinstance(payload.password, str) else ""
     user = db.query(User).filter(User.email == email).first()
-    if not user or not verify_password(payload.password, user.password_hash):
+    if not user or not password or not verify_password(password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account is inactive")
@@ -109,7 +118,7 @@ def admin_create_user(
         id=str(uuid.uuid4()),
         email=email,
         name=payload.name.strip(),
-        password_hash=hash_password(payload.password),
+        password_hash=hash_password(payload.password.strip()),
         role=payload.role,
         is_active=True,
     )
@@ -118,3 +127,83 @@ def admin_create_user(
     db.refresh(user)
     ensure_user_workspace(db, user)
     return user
+
+
+@router.patch("/users/{user_id}", response_model=UserOut)
+def admin_update_user(
+    user_id: str,
+    payload: AdminUpdateUser,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+
+    data = payload.model_dump(exclude_unset=True)
+
+    if "email" in data and data["email"] is not None:
+        email = str(data["email"]).lower().strip()
+        clash = db.query(User).filter(User.email == email, User.id != user_id).first()
+        if clash:
+            raise HTTPException(400, "Email already registered")
+        user.email = email
+
+    if "name" in data and data["name"] is not None:
+        user.name = data["name"].strip()
+
+    if "password" in data and data["password"]:
+        # Ignore blank / whitespace-only so browser autofill cannot wipe passwords
+        pw = str(data["password"]).strip()
+        if pw:
+            user.password_hash = hash_password(pw)
+
+    if "role" in data and data["role"] is not None:
+        new_role = data["role"]
+        if user.role == "admin" and new_role != "admin":
+            admin_count = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count()
+            if admin_count <= 1:
+                raise HTTPException(400, "Cannot demote the last active admin")
+        user.role = new_role
+
+    if "is_active" in data and data["is_active"] is not None:
+        if user.id == admin.id and data["is_active"] is False:
+            raise HTTPException(400, "Cannot deactivate your own account")
+        if user.role == "admin" and data["is_active"] is False:
+            admin_count = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count()
+            if admin_count <= 1:
+                raise HTTPException(400, "Cannot deactivate the last active admin")
+        user.is_active = data["is_active"]
+
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@router.delete("/users/{user_id}")
+def admin_delete_user(
+    user_id: str,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    if user.id == admin.id:
+        raise HTTPException(400, "Cannot delete your own account")
+    if user.role == "admin":
+        admin_count = db.query(User).filter(User.role == "admin").count()
+        if admin_count <= 1:
+            raise HTTPException(400, "Cannot delete the last admin")
+
+    settings = db.get(Settings, user.id)
+    if settings:
+        db.delete(settings)
+
+    portfolios = db.query(Portfolio).filter(Portfolio.user_id == user.id).all()
+    for pf in portfolios:
+        db.delete(pf)
+
+    db.delete(user)
+    db.commit()
+    return {"ok": True, "id": user_id}

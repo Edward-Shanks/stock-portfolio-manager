@@ -19,7 +19,7 @@ interface TokenResponse {
 export default function LoginPage() {
   const router = useRouter();
   const setSession = useAuthStore((s) => s.setSession);
-  const [email, setEmail] = useState("admin@example.com");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -27,7 +27,10 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await api.post<TokenResponse>("/auth/login", { email, password });
+      const res = await api.post<TokenResponse>("/auth/login", {
+        email: email.trim(),
+        password: password.trim(),
+      });
       setSession(res.access_token, res.user);
       toast.success(`Welcome back, ${res.user.name}`);
       router.replace("/");
@@ -67,9 +70,13 @@ export default function LoginPage() {
             <Input
               id="email"
               type="email"
-              autoComplete="email"
+              autoComplete="username"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setPassword("");
+              }}
+              placeholder="you@example.com"
               required
             />
           </div>
@@ -96,6 +103,8 @@ export default function LoginPage() {
         </form>
         <p className="text-center text-[11px] text-muted-foreground">
           Default admin: admin@example.com / admin123
+          <br />
+          Demo user: tester@example.com / test123456
         </p>
       </div>
     </div>

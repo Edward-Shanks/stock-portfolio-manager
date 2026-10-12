@@ -5,6 +5,7 @@ import { ArrowDownWideNarrow, ArrowUpWideNarrow, LayoutGrid, Table2 } from "luci
 import { useHoldings } from "@/hooks/use-portfolio";
 import { useUIStore } from "@/store/ui-store";
 import { HoldingCard } from "@/components/holdings/holding-card";
+import { HoldingsSummary } from "@/components/holdings/holdings-summary";
 import { HoldingsTable } from "@/components/holdings/holdings-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,6 +65,8 @@ export default function HoldingsPage() {
   const [sortField, setSortField] = useState<SortField>("company_name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
 
+  // Unfiltered list drives the summary card (LTP×qty / avg×qty), independent of table filters.
+  const { data: allHoldings, isLoading: allLoading } = useHoldings();
   const { data, isLoading } = useHoldings({ q: search || undefined, status });
 
   const sorted = useMemo(() => {
@@ -110,6 +113,8 @@ export default function HoldingsPage() {
           </Button>
         </div>
       </div>
+
+      <HoldingsSummary holdings={allHoldings || []} loading={allLoading} />
 
       <div className="flex flex-wrap gap-2">
         <Input
@@ -179,7 +184,9 @@ export default function HoldingsPage() {
 
       {!isLoading && sorted.length === 0 && (
         <p className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">
-          No holdings yet. Import a broker CSV from the Import page.
+          {status
+            ? `No holdings with status ${status}. Clear the status filter or choose “All statuses” to see imported rows.`
+            : "No holdings yet. Import a broker CSV from the Import page."}
         </p>
       )}
 

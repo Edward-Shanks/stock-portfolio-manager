@@ -1,0 +1,52 @@
+# Stock Watcher — users, holdings, and watchlists (copy to config/users.yaml on server)
+# Sync: Settings → Users config (admin) or POST /auth/users/config/sync
+
+version: 1
+
+users:
+  - email: admin@example.com
+    name: Admin
+    password: admin123
+    role: admin
+    is_active: true
+    portfolio:
+      cash: 0
+      replace_holdings: false
+      replace_watchlists: false
+      holdings:
+        - isin: INE002A01018
+          quantity: 10
+          avg_buy_price: 2450.5
+          exchange: NSE
+          notes: Core holding
+        - isin: INE009A01021
+          quantity: 5
+          avg_buy_price: 1500
+          exchange: NSE
+      watchlists:
+        - name: Default
+          items:
+            - finance_instrument_id: "11536"
+              symbol: TCS
+              isin_number: INE467B01029
+              trade_company: Tata Consultancy Services Limited
+            - finance_instrument_id: "1660"
+              symbol: ITC
+              isin_number: INE154A01025
+              trade_company: ITC Limited
+
+  - email: tester@example.com
+    name: Test User
+    password: test123456
+    role: user
+    is_active: true
+    portfolio:
+      cash: 5000
+      holdings: []
+      watchlists:
+        - name: Default
+          items:
+            - finance_instrument_id: "1594"
+              symbol: INFY
+              isin_number: INE009A01021
+              trade_company: Infosys Limited

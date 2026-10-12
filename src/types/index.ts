@@ -54,6 +54,25 @@ export interface Holding {
   updated_at?: string | null;
 }
 
+export interface TradeHistory {
+  id: string;
+  portfolio_id: string;
+  holding_id: string | null;
+  side: "BUY" | "SELL" | string;
+  ticker: string;
+  isin: string | null;
+  company_name: string | null;
+  exchange: string;
+  quantity: number;
+  price: number;
+  avg_buy_price: number | null;
+  invested: number | null;
+  proceeds: number | null;
+  pnl: number | null;
+  notes: string | null;
+  created_at: string | null;
+}
+
 export interface AllocationSlice {
   name: string;
   count: number;
@@ -136,6 +155,33 @@ export interface ImportPreviewResponse {
   rows: ImportPreviewRow[];
 }
 
+export interface WatchlistImportPreviewRow {
+  row: number;
+  finance_instrument_id?: string | null;
+  isin: string | null;
+  ticker: string | null;
+  company_name: string | null;
+  exchange: string | null;
+  matched: boolean;
+  status: string;
+  message: string | null;
+  duplicate: boolean;
+  duplicate_in_file?: boolean;
+  duplicate_on_portal?: boolean;
+}
+
+export interface WatchlistImportPreviewResponse {
+  total: number;
+  matched: number;
+  unmatched: number;
+  duplicates: number;
+  file_duplicates?: number;
+  portal_duplicates?: number;
+  importable?: number;
+  buckets_needed?: number;
+  rows: WatchlistImportPreviewRow[];
+}
+
 export interface BuyCalcResponse {
   suggested_qty: number;
   new_avg: number;
@@ -159,6 +205,7 @@ export interface SellCalcResponse {
 export interface WatchlistItem {
   id: string;
   ticker: string;
+  finance_instrument_id?: string | null;
   isin: string | null;
   company_name: string | null;
   exchange: string;
@@ -273,4 +320,105 @@ export interface SwingDeskResponse {
   max_hold_days: number;
   results: SwingCard[];
   disclaimer: string;
+}
+
+/** Broker order-report import (Groww-style) — separate from portal sell trade_history */
+export interface BrokerTradePreviewRow {
+  row_number?: number;
+  stock_name: string | null;
+  symbol: string;
+  isin: string | null;
+  side: "BUY" | "SELL" | string;
+  quantity: number;
+  value: number;
+  price: number;
+  exchange: string;
+  exchange_order_id: string;
+  executed_at: string;
+  order_status: string | null;
+  instrument_key: string;
+  match_method?: string;
+  master_matched?: boolean;
+  matched_holding_id?: string | null;
+  matched_watchlist_item_id?: string | null;
+  already_imported?: boolean;
+}
+
+export interface BrokerTradePreview {
+  filename?: string | null;
+  include_non_executed: boolean;
+  headers_mapped: Record<string, string>;
+  total_rows: number;
+  valid_rows: number;
+  error_rows: number;
+  skipped_rows: number;
+  duplicate_rows: number;
+  errors: { row: number; error: string }[];
+  skipped: { row: number; reason?: string; symbol?: string }[];
+  unmatched_count: number;
+  unmatched: BrokerTradePreviewRow[];
+  instruments: string[];
+  rows: BrokerTradePreviewRow[];
+  rows_json: BrokerTradePreviewRow[];
+}
+
+export interface BrokerTradeCommitResult {
+  import_id: string;
+  imported_rows: number;
+  duplicate_rows: number;
+  error_rows: number;
+  unmatched_count: number;
+  unmatched_keys: string[];
+  summary: Record<string, unknown>;
+}
+
+export interface BrokerInstrumentSummary {
+  instrument_key: string;
+  symbol: string | null;
+  isin: string | null;
+  stock_name: string | null;
+  buy_qty: number;
+  sell_qty: number;
+  avg_buy_price: number | null;
+  avg_sell_price: number | null;
+  open_qty: number;
+  open_avg_cost: number | null;
+  open_invested: number | null;
+  realized_pnl: number;
+  trade_count: number;
+  match_method?: string;
+  matched_holding_id?: string | null;
+  matched_watchlist_item_id?: string | null;
+}
+
+export interface BrokerTimelinePoint {
+  side: string;
+  quantity: number;
+  value: number;
+  price: number;
+  exchange: string;
+  exchange_order_id: string;
+  executed_at: string;
+  position_after: number;
+  avg_cost_after: number | null;
+  realized_pnl: number | null;
+  running_realized_pnl: number;
+}
+
+export interface BrokerInstrumentDetail extends BrokerInstrumentSummary {
+  buy_value: number;
+  sell_value: number;
+  timeline: BrokerTimelinePoint[];
+  recommendations: {
+    disclaimer: string;
+    suggestions: {
+      action: string;
+      label: string;
+      price: number | null;
+      low: number | null;
+      high: number | null;
+      reasoning: string;
+    }[];
+    pattern: Record<string, unknown>;
+  };
 }

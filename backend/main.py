@@ -20,6 +20,7 @@ load_dotenv(ROOT / ".env")
 
 from backend.api import (
     auth,
+    broker_trades,
     holdings,
     import_routes,
     market,
@@ -28,10 +29,13 @@ from backend.api import (
     recommendations,
     research,
     settings_reports,
+    trades,
+    users_config,
     watchlist,
 )
 from backend.database.connection import SessionLocal, init_db
 from backend.services.azure_nse import ensure_nse_master
+from backend.services.users_yaml_service import resolve_users_yaml_path, sync_users_yaml_file
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("stock_watcher")
@@ -40,10 +44,11 @@ logger = logging.getLogger("stock_watcher")
 def _cors_origins() -> list[str]:
     explicit = os.getenv("FRONTEND_ORIGIN", "").strip()
     port = os.getenv("FRONTEND_PORT", "3005").strip() or "3005"
-    origins = [
-        f"http://localhost:{port}",
-        f"http://127.0.0.1:{port}",
-    ]
+    # Include common local ports (dev often runs 3000 while .env defaults to 3005)
+    ports = {port, "3000", "3005"}
+    origins: list[str] = []
+    for p in ports:
+        origins.extend([f"http://localhost:{p}", f"http://127.0.0.1:{p}"])
     if explicit and explicit not in origins:
         origins.append(explicit)
     return origins
@@ -55,6 +60,11 @@ async def lifespan(_: FastAPI):
     db = SessionLocal()
     try:
         ensure_nse_master(db)
+        if os.getenv("STOCK_WATCHER_AUTO_SYNC_USERS", "").lower() in ("1", "true", "yes"):
+            yaml_path = resolve_users_yaml_path()
+            if yaml_path.is_file():
+                logger.info("Auto-syncing users from %s", yaml_path)
+                sync_users_yaml_file(db)
     finally:
         db.close()
     yield
@@ -76,7 +86,10 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(users_config.router)
 app.include_router(holdings.router)
+app.include_router(trades.router)
+app.include_router(broker_trades.router)
 app.include_router(import_routes.router)
 app.include_router(prices.router)
 app.include_router(recommendations.router)

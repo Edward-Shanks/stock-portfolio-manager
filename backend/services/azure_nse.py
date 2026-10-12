@@ -4,6 +4,7 @@ import io
 import logging
 import os
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -15,6 +16,10 @@ from backend.database.models import MasterStock
 from backend.services.import_service import import_service
 
 logger = logging.getLogger(__name__)
+
+# Admin NSE master CSV (source of truth for ISIN ↔ symbol) — project data/
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+LOCAL_MASTER_CSV = _PROJECT_ROOT / "data" / "stock_list_database.csv"
 
 
 @lru_cache(maxsize=1)
@@ -97,15 +102,70 @@ def sync_nse_master_from_azure(db: Session, *, force: bool = False) -> dict[str,
     return result
 
 
+def sync_nse_master_from_local_csv(
+    db: Session,
+    *,
+    path: Path | str | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Load admin stock list CSV into master_stocks (ISIN/symbol source of truth)."""
+    csv_path = Path(path) if path else LOCAL_MASTER_CSV
+    if not csv_path.is_file():
+        raise ValueError(f"Local NSE master CSV not found: {csv_path}")
+
+    count = db.query(MasterStock).count()
+    if count > 0 and not force:
+        return {
+            "skipped": True,
+            "reason": "master already loaded",
+            "success": count,
+            "failed": 0,
+            "total": count,
+            "source": "local_csv",
+            "path": str(csv_path),
+        }
+
+    df = pd.read_csv(csv_path)
+    result = import_service.import_master_dataframe(
+        db,
+        df,
+        filename=str(csv_path),
+    )
+    result["source"] = "local_csv"
+    result["path"] = str(csv_path)
+    result["skipped"] = False
+    return result
+
+
 def ensure_nse_master(db: Session) -> dict[str, Any] | None:
-    """On startup: load from Azure if local master is empty and Azure is configured."""
-    if not is_azure_configured():
-        logger.info("Azure NSE master not configured; skip auto-sync")
-        return None
+    """On startup: prefer local stock_list_database.csv, else Azure if configured."""
     count = db.query(MasterStock).count()
     if count > 0:
         logger.info("NSE master already present (%s rows); skip auto-sync", count)
-        return {"skipped": True, "success": count, "source": "local"}
+        return {"skipped": True, "success": count, "source": "db"}
+
+    # 1) Local admin CSV (primary source of truth for this project)
+    if LOCAL_MASTER_CSV.is_file():
+        try:
+            logger.info("Loading NSE master from %s …", LOCAL_MASTER_CSV)
+            result = sync_nse_master_from_local_csv(db, force=True)
+            logger.info(
+                "NSE master local load: %s success / %s failed",
+                result.get("success"),
+                result.get("failed"),
+            )
+            return result
+        except Exception:
+            logger.exception("Local NSE master CSV load failed; trying Azure if configured")
+
+    # 2) Azure fallback
+    if not is_azure_configured():
+        logger.info(
+            "No local master CSV at %s and Azure not configured; "
+            "import via Reports → NSE master",
+            LOCAL_MASTER_CSV,
+        )
+        return None
     try:
         logger.info("Syncing NSE master from Azure…")
         result = sync_nse_master_from_azure(db, force=True)
@@ -116,10 +176,10 @@ def ensure_nse_master(db: Session) -> dict[str, Any] | None:
         )
         return result
     except ValueError as e:
-        # Expected misconfig (missing container/blob) — warn, don't dump traceback
         logger.warning(
             "NSE master auto-sync skipped: %s. "
-            "App will keep running. Import CSV via Reports, or fix Azure container/blob.",
+            "App will keep running. Import CSV via Reports, or place "
+            "data/stock_list_database.csv.",
             e,
         )
         return None

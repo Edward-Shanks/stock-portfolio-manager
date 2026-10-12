@@ -1,5 +1,6 @@
 from backend.api import (
     auth,
+    broker_trades,
     holdings,
     import_routes,
     market,
@@ -8,11 +9,13 @@ from backend.api import (
     recommendations,
     research,
     settings_reports,
+    trades,
     watchlist,
 )
 
 __all__ = [
     "auth",
+    "broker_trades",
     "holdings",
     "import_routes",
     "market",
@@ -21,5 +24,6 @@ __all__ = [
     "recommendations",
     "research",
     "settings_reports",
+    "trades",
     "watchlist",
 ]

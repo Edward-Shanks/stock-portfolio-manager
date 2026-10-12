@@ -332,27 +332,54 @@ class NseClient:
             logger.debug("Groww LTP failed for %s: %s", sym, e)
             return None
 
-    def equity_quote(self, symbol: str, exchange: str = "NSE") -> dict[str, Any] | None:
-        """Fetch India equity quote; returns PriceService-compatible dict or None."""
+    def equity_quote(
+        self,
+        symbol: str,
+        exchange: str = "NSE",
+        *,
+        bse_code: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Fetch India equity quote; returns PriceService-compatible dict or None.
+
+        Prefer NSE/Groww by **symbol**. Optional ``bse_code`` (Finance Instrument ID)
+        is tried on Groww BSE only when symbol lookup fails.
+        """
         if not _nse_enabled():
             return None
-        sym = symbol.strip().upper().replace(".NS", "").replace(".BO", "")
-        if not sym:
-            return None
+        sym = (symbol or "").strip().upper().replace(".NS", "").replace(".BO", "")
+        code = None
+        if bse_code is not None:
+            raw = str(bse_code).strip()
+            if raw.upper().endswith(".0") and raw[:-2].isdigit():
+                raw = raw.split(".", 1)[0]
+            if raw.isdigit():
+                code = raw
 
+        cache_key = f"{sym}|{exchange.upper()}|{code or ''}"
         now = time.time()
-        cached = self._quote_cache.get(sym)
+        cached = self._quote_cache.get(cache_key)
         if cached and now - cached[0] < self._quote_ttl:
             return {**cached[1], "cached": True}
 
-        quote = self._nse_equity_quote(sym)
-        if quote is None:
-            quote = self._groww_equity_quote(sym, exchange=exchange)
+        quote = None
+        # 1) Symbol path — NSE JSON (NSE listings) then Groww with trading symbol
+        if sym:
+            if exchange.upper() in {"NSE", "NS", ""}:
+                quote = self._nse_equity_quote(sym)
+            if quote is None:
+                quote = self._groww_equity_quote(sym, exchange=exchange)
+
+        # 2) Finance Instrument ID / BSE code — Groww BSE only (optional fallback)
+        if quote is None and code:
+            quote = self._groww_equity_quote(code, exchange="BSE")
+            if quote is not None:
+                # Keep display ticker as the NSE/BSE symbol when we have one
+                quote = {**quote, "ticker": sym or quote.get("ticker") or code}
 
         if quote is None:
             return None
 
-        self._quote_cache[sym] = (now, dict(quote))
+        self._quote_cache[cache_key] = (now, dict(quote))
         return quote
 
 

@@ -40,6 +40,9 @@ yarn-error.log*
 /data/*.db
 /data/*.db-*
 
+# local user config (passwords) — use config/users.example.yaml as template
+/config/users.yaml
+
 # vercel
 .vercel
 

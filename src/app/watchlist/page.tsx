@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowRightLeft,
   Bell,
   Plus,
   Trash2,
@@ -11,11 +13,13 @@ import {
   FolderPlus,
   Pencil,
   Star,
+  X,
 } from "lucide-react";
 import { useWatchlistBucket, useWatchlists } from "@/hooks/use-portfolio";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StockTradeHistoryPanel } from "@/components/watchlist/stock-trade-history";
 import { cn, formatINR, formatPct, formatNumber, pnlClass } from "@/lib/utils";
 import type { WatchlistItem } from "@/types";
 
@@ -114,18 +118,43 @@ function AlertPill({
 
 export default function WatchlistPage() {
   const qc = useQueryClient();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const bucketParam = searchParams.get("bucket");
+  const tickerParam = searchParams.get("ticker");
+
   const { data: buckets, isLoading: loadingBuckets } = useWatchlists();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [focusTicker, setFocusTicker] = useState<string | null>(null);
   const [ticker, setTicker] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [newBucket, setNewBucket] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [historyStock, setHistoryStock] = useState<{
+    ticker: string;
+    companyName?: string | null;
+    isin?: string | null;
+    ltp?: number | null;
+    dayChangePercent?: number | null;
+    recommendedBuyPrice?: number | null;
+    recommendedSellPrice?: number | null;
+  } | null>(null);
+
+  // Deep-link from global search: /watchlist?bucket=…&ticker=…
+  useEffect(() => {
+    if (bucketParam) {
+      setActiveId(bucketParam);
+    } else if (!activeId && buckets?.length) {
+      setActiveId(buckets[0].id);
+    }
+  }, [buckets, activeId, bucketParam]);
 
   useEffect(() => {
-    if (!activeId && buckets?.length) setActiveId(buckets[0].id);
-  }, [buckets, activeId]);
+    if (tickerParam) setFocusTicker(tickerParam.toUpperCase());
+  }, [tickerParam]);
 
   const { data: bucket, isLoading: loadingBucket, isFetching, dataUpdatedAt } =
     useWatchlistBucket(activeId);
@@ -133,6 +162,27 @@ export default function WatchlistPage() {
   const maxItems = bucket?.max_items ?? MAX_ITEMS;
   const count = bucket?.item_count ?? items.length;
   const atLimit = count >= maxItems;
+
+  const displayItems = useMemo(() => {
+    if (!focusTicker) return items;
+    const needle = focusTicker.toUpperCase();
+    const match = items.filter((i) => i.ticker.toUpperCase() === needle);
+    const rest = items.filter((i) => i.ticker.toUpperCase() !== needle);
+    return [...match, ...rest];
+  }, [items, focusTicker]);
+
+  useEffect(() => {
+    if (!focusTicker || loadingBucket) return;
+    const el = document.getElementById(`wl-row-${focusTicker}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [focusTicker, loadingBucket, displayItems]);
+
+  const clearFocus = () => {
+    setFocusTicker(null);
+    router.replace("/watchlist", { scroll: false });
+  };
 
   const activeMeta = useMemo(
     () => buckets?.find((b) => b.id === activeId),
@@ -203,17 +253,79 @@ export default function WatchlistPage() {
   };
 
   const removeStock = async (id: string) => {
+    if (!id) {
+      toast.error("Missing stock id");
+      return;
+    }
+    if (deletingIds.has(id)) return;
+    setDeletingIds((prev) => new Set(prev).add(id));
+
+    // Optimistic remove so the row disappears before the slow price refetch finishes
+    const previous = qc.getQueryData(["watchlist-bucket", activeId]);
+    qc.setQueryData(["watchlist-bucket", activeId], (old: typeof bucket) => {
+      if (!old) return old;
+      const nextItems = (old.items || []).filter((i) => i.id !== id);
+      return {
+        ...old,
+        items: nextItems,
+        item_count: nextItems.length,
+      };
+    });
+    qc.setQueryData(["watchlists"], (old: typeof buckets) => {
+      if (!old || !activeId) return old;
+      return old.map((b) =>
+        b.id === activeId
+          ? { ...b, item_count: Math.max(0, (b.item_count ?? 1) - 1) }
+          : b
+      );
+    });
+
     try {
-      await api.delete(`/watchlist/items/${id}`);
-      qc.invalidateQueries({ queryKey: ["watchlists"] });
-      qc.invalidateQueries({ queryKey: ["watchlist-bucket", activeId] });
+      await api.delete<{ ok: boolean }>(`/watchlist/items/${id}`);
+      toast.success("Removed from watchlist");
+      void qc.invalidateQueries({ queryKey: ["watchlists"] });
+      void qc.invalidateQueries({ queryKey: ["watchlist-bucket", activeId] });
     } catch (e) {
+      qc.setQueryData(["watchlist-bucket", activeId], previous);
+      void qc.invalidateQueries({ queryKey: ["watchlists"] });
       toast.error(e instanceof Error ? e.message : "Failed to remove");
+    } finally {
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
+  const moveStock = async (itemId: string, targetWatchlistId: string) => {
+    if (!targetWatchlistId || targetWatchlistId === activeId) return;
+    const target = buckets?.find((b) => b.id === targetWatchlistId);
+    try {
+      await api.post(`/watchlist/items/${itemId}/move`, {
+        watchlist_id: targetWatchlistId,
+      });
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
+      toast.success(`Moved to ${target?.name || "bucket"}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Move failed");
+    }
+  };
+
+  const otherBuckets = useMemo(
+    () => (buckets || []).filter((b) => b.id !== activeId),
+    [buckets, activeId]
+  );
+
   return (
     <div className="flex h-[calc(100vh-7.5rem)] min-h-[560px] flex-col gap-3">
+      {historyStock && (
+        <StockTradeHistoryPanel
+          stock={historyStock}
+          onClose={() => setHistoryStock(null)}
+        />
+      )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-heading text-3xl tracking-tight">Watchlist</h1>
@@ -240,8 +352,12 @@ export default function WatchlistPage() {
                   type="button"
                   onClick={() => {
                     setActiveId(b.id);
+                    setFocusTicker(null);
                     setRenaming(false);
                     setShowAdd(false);
+                    if (bucketParam || tickerParam) {
+                      router.replace("/watchlist", { scroll: false });
+                    }
                   }}
                   className={cn(
                     "inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm transition-colors",
@@ -339,6 +455,22 @@ export default function WatchlistPage() {
                 {count} / {maxItems} stocks
                 {isFetching ? " · refreshing…" : ""}
               </p>
+              {focusTicker && (
+                <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-2 py-1 text-[11px]">
+                  <span>
+                    Focused from search:{" "}
+                    <span className="font-semibold">{focusTicker}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="rounded p-0.5 text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                    onClick={clearFocus}
+                    aria-label="Clear search focus"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -470,21 +602,42 @@ export default function WatchlistPage() {
                   </td>
                 </tr>
               )}
-              {items.map((item) => {
+              {displayItems.map((item) => {
                 const buyPct = pctFromLtp(item.recommended_buy_price, item.ltp);
                 const sellPct = pctFromLtp(item.recommended_sell_price, item.ltp);
                 const absChange =
                   item.ltp != null && item.day_change_percent != null
                     ? (item.ltp * item.day_change_percent) / (100 + item.day_change_percent)
                     : null;
+                const isFocused =
+                  !!focusTicker && item.ticker.toUpperCase() === focusTicker.toUpperCase();
 
                 return (
                   <tr
                     key={item.id}
-                    className="border-b border-border/30 transition-colors hover:bg-muted/20"
+                    id={`wl-row-${item.ticker.toUpperCase()}`}
+                    className={cn(
+                      "border-b border-border/30 transition-colors hover:bg-muted/20",
+                      isFocused && "bg-primary/10 ring-1 ring-inset ring-primary/40"
+                    )}
                   >
                     <td className="px-2 py-2 pl-3">
-                      <div className="flex min-w-0 items-center gap-2">
+                      <button
+                        type="button"
+                        className="flex min-w-0 max-w-full items-center gap-2 rounded-lg text-left hover:bg-accent/40"
+                        title="View LTP, recommendations & trade history"
+                        onClick={() =>
+                          setHistoryStock({
+                            ticker: item.ticker,
+                            companyName: item.company_name,
+                            isin: item.isin,
+                            ltp: item.ltp,
+                            dayChangePercent: item.day_change_percent,
+                            recommendedBuyPrice: item.recommended_buy_price,
+                            recommendedSellPrice: item.recommended_sell_price,
+                          })
+                        }
+                      >
                         <TickerAvatar ticker={item.ticker} />
                         <div className="min-w-0">
                           <p className="font-heading truncate text-[12px] font-semibold leading-tight">
@@ -494,7 +647,7 @@ export default function WatchlistPage() {
                             {item.company_name || item.exchange}
                           </p>
                         </div>
-                      </div>
+                      </button>
                     </td>
                     <td className="px-1.5 py-2">
                       <p className="font-semibold tabular-nums">{money(item.ltp)}</p>
@@ -556,15 +709,56 @@ export default function WatchlistPage() {
                         triggered={item.alert_sell_triggered}
                       />
                     </td>
-                    <td className="px-1 py-2 pr-2 text-right">
-                      <button
-                        type="button"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-loss hover:bg-loss/10"
-                        onClick={() => removeStock(item.id)}
-                        aria-label={`Remove ${item.ticker}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                    <td className="px-1 py-2 pr-2">
+                      <div className="relative z-10 flex items-center justify-end gap-0.5">
+                        {otherBuckets.length > 0 && (
+                          <div
+                            className="relative h-7 w-7 shrink-0 overflow-hidden rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+                            title="Move to another list"
+                          >
+                            <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                              <ArrowRightLeft className="h-3.5 w-3.5" />
+                            </span>
+                            <select
+                              className="absolute inset-0 z-0 h-7 w-7 cursor-pointer opacity-0"
+                              defaultValue=""
+                              aria-label={`Move ${item.ticker} to another watchlist`}
+                              onChange={(e) => {
+                                const targetId = e.target.value;
+                                e.target.value = "";
+                                if (targetId) void moveStock(item.id, targetId);
+                              }}
+                            >
+                              <option value="" disabled>
+                                Move to…
+                              </option>
+                              {otherBuckets.map((b) => {
+                                const count = b.item_count ?? b.items?.length ?? 0;
+                                const full = count >= MAX_ITEMS;
+                                return (
+                                  <option key={b.id} value={b.id} disabled={full}>
+                                    {b.name}
+                                    {full ? " (full)" : ` (${count})`}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={deletingIds.has(item.id)}
+                          className="relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-loss hover:bg-loss/10 disabled:opacity-40"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void removeStock(item.id);
+                          }}
+                          aria-label={`Remove ${item.ticker}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -590,7 +784,7 @@ export default function WatchlistPage() {
               ? `Last updated ${new Date(dataUpdatedAt).toLocaleTimeString("en-IN")}`
               : null}
             {" · "}
-            Prices delayed by 15 min
+            LTP delayed ~1–2 min
           </div>
         </div>
       </section>

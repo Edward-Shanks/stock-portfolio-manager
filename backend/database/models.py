@@ -120,6 +120,9 @@ class PriceCache(Base):
     week52_low: Mapped[float | None] = mapped_column(Float, nullable=True)
     volume: Mapped[float | None] = mapped_column(Float, nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Watchlist range analytics (3m–all H/L + recs) — avoids re-downloading max history
+    range_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    range_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Recommendation(Base):
@@ -187,8 +190,11 @@ class WatchlistItem(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     watchlist_id: Mapped[str] = mapped_column(String, ForeignKey("watchlists.id"))
-    ticker: Mapped[str] = mapped_column(String)
-    isin: Mapped[str | None] = mapped_column(String, nullable=True)
+    ticker: Mapped[str] = mapped_column(String, index=True)
+    # Broker/portal scrip id (e.g. Groww Finance Instrument ID / BSE code) — NOT an ISIN
+    finance_instrument_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    # Real ISIN (INE…) from CSV isin_number or NSE master — used with ticker for identity
+    isin: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     company_name: Mapped[str | None] = mapped_column(String, nullable=True)
     exchange: Mapped[str] = mapped_column(String, default="NSE")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -197,3 +203,101 @@ class WatchlistItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     watchlist = relationship("Watchlist", back_populates="items")
+
+
+class TradeHistory(Base):
+    """Recorded buys/sells for portfolio history (viewable from watchlist by ticker)."""
+
+    __tablename__ = "trade_history"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(String, ForeignKey("portfolios.id"), index=True)
+    holding_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    side: Mapped[str] = mapped_column(String, default="SELL", index=True)  # BUY | SELL
+    ticker: Mapped[str] = mapped_column(String, index=True)
+    isin: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    company_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    exchange: Mapped[str] = mapped_column(String, default="NSE")
+    quantity: Mapped[float] = mapped_column(Float)
+    price: Mapped[float] = mapped_column(Float)
+    avg_buy_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    invested: Mapped[float | None] = mapped_column(Float, nullable=True)
+    proceeds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class BrokerTradeImport(Base):
+    """One uploaded broker order report (Groww-style CSV/XLSX)."""
+
+    __tablename__ = "broker_trade_imports"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(String, ForeignKey("portfolios.id"), index=True)
+    filename: Mapped[str | None] = mapped_column(String, nullable=True)
+    broker_label: Mapped[str | None] = mapped_column(String, nullable=True)
+    include_non_executed: Mapped[bool] = mapped_column(Boolean, default=False)
+    total_rows: Mapped[int] = mapped_column(Integer, default=0)
+    imported_rows: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_rows: Mapped[int] = mapped_column(Integer, default=0)
+    error_rows: Mapped[int] = mapped_column(Integer, default=0)
+    duplicate_rows: Mapped[int] = mapped_column(Integer, default=0)
+    summary_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class BrokerTrade(Base):
+    """Imported broker execution row. Deduped by portfolio + exchange + order id."""
+
+    __tablename__ = "broker_trades"
+    __table_args__ = (
+        UniqueConstraint(
+            "portfolio_id",
+            "exchange",
+            "exchange_order_id",
+            name="uq_broker_trade_order",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(String, ForeignKey("portfolios.id"), index=True)
+    import_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("broker_trade_imports.id"), nullable=True, index=True
+    )
+    stock_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    symbol: Mapped[str] = mapped_column(String, index=True)
+    isin: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    side: Mapped[str] = mapped_column(String, index=True)  # BUY | SELL
+    quantity: Mapped[float] = mapped_column(Float)
+    value: Mapped[float] = mapped_column(Float)
+    price: Mapped[float] = mapped_column(Float)
+    exchange: Mapped[str] = mapped_column(String, default="NSE")
+    exchange_order_id: Mapped[str] = mapped_column(String)
+    executed_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    order_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    instrument_key: Mapped[str] = mapped_column(String, index=True)
+    matched_holding_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    matched_watchlist_item_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    match_method: Mapped[str] = mapped_column(String, default="unmatched")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class BrokerTradeManualMap(Base):
+    """User override mapping an instrument_key to portfolio holdings / watchlist items."""
+
+    __tablename__ = "broker_trade_manual_maps"
+    __table_args__ = (
+        UniqueConstraint("portfolio_id", "instrument_key", name="uq_broker_manual_map"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(String, ForeignKey("portfolios.id"), index=True)
+    instrument_key: Mapped[str] = mapped_column(String, index=True)
+    symbol: Mapped[str | None] = mapped_column(String, nullable=True)
+    isin: Mapped[str | None] = mapped_column(String, nullable=True)
+    stock_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    holding_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    watchlist_item_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

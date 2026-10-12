@@ -1,6 +1,19 @@
 import { getAuthToken, useAuthStore } from "@/store/auth-store";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8005";
+/** Resolve API base: explicit URL, else same host as the page + API port. */
+export function getApiBase(): string {
+  const explicit = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (explicit) return explicit.replace(/\/$/, "");
+
+  const port = (process.env.NEXT_PUBLIC_API_PORT || "8000").trim() || "8000";
+  if (typeof window !== "undefined") {
+    return `${window.location.protocol}//${window.location.hostname}:${port}`;
+  }
+  return `http://127.0.0.1:${port}`;
+}
+
+/** @deprecated Prefer getApiBase() — kept for callers that need a static fallback. */
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
 
 export class ApiError extends Error {
   status: number;
@@ -12,7 +25,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken();
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
@@ -41,7 +54,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       res.status
     );
   }
-  return res.json() as Promise<T>;
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return text as T;
+  }
 }
 
 export const api = {
@@ -63,5 +83,3 @@ export const api = {
     return request<T>(path, { method: "POST", body: form });
   },
 };
-
-export { API_BASE };

@@ -40,6 +40,38 @@ def delete_portfolio_data(
     )
 
 
+@router.delete("/portfolio/data/holdings")
+def delete_holdings_data(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Permanently delete holdings (and linked recommendations). Resets cash."""
+    portfolio = get_user_portfolio(db, user)
+    return portfolio_service.delete_holdings(
+        db, portfolio_id=portfolio.id, settings_id=user.id
+    )
+
+
+@router.delete("/portfolio/data/watchlists")
+def delete_watchlists_data(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Permanently delete all watchlist buckets/items; recreates empty Default."""
+    portfolio = get_user_portfolio(db, user)
+    return portfolio_service.delete_watchlists(db, portfolio_id=portfolio.id)
+
+
+@router.delete("/portfolio/data/recommendations")
+def delete_recommendations_data(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Permanently delete recommendation rows; holdings are kept."""
+    portfolio = get_user_portfolio(db, user)
+    return portfolio_service.delete_recommendations(db, portfolio_id=portfolio.id)
+
+
 @router.post("/calculate/buy", response_model=BuyCalcResponse)
 def buy_calc(payload: BuyCalcRequest, _: User = Depends(get_current_user)):
     return calculate_buy(

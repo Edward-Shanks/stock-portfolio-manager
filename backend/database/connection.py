@@ -109,6 +109,7 @@ def _migrate_sqlite_columns() -> None:
         "watchlist_items": [
             ("alert_buy_price", "FLOAT"),
             ("alert_sell_price", "FLOAT"),
+            ("finance_instrument_id", "VARCHAR"),
         ],
         "portfolios": [
             ("user_id", "VARCHAR"),
@@ -120,6 +121,10 @@ def _migrate_sqlite_columns() -> None:
         "master_stocks": [
             ("industry", "VARCHAR"),
             ("market_cap", "FLOAT"),
+        ],
+        "price_cache": [
+            ("range_json", "TEXT"),
+            ("range_updated_at", "DATETIME"),
         ],
     }
     with engine.begin() as conn:

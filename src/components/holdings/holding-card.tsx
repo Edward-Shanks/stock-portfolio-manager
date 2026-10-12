@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import type { Holding } from "@/types";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { BrokerHistoryLink } from "@/components/broker-trades/broker-history-link";
 import { formatINR, formatPct, formatNumber, pnlClass, cn } from "@/lib/utils";
 
 export function HoldingCard({ holding, index = 0 }: { holding: Holding; index?: number }) {
@@ -36,6 +37,9 @@ export function HoldingCard({ holding, index = 0 }: { holding: Holding; index?: 
               <p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
                 {holding.sector || "Uncategorized"} · {holding.exchange} · {holding.asset_type}
               </p>
+              <div className="mt-1">
+                <BrokerHistoryLink isin={holding.isin} symbol={holding.ticker} />
+              </div>
             </div>
             <StatusBadge status={holding.status} />
           </div>

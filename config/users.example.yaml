@@ -1,0 +1,53 @@
+# Stock Watcher — users, holdings, and watchlists (copy to users.yaml)
+# Sync: Settings → Users config (admin) or POST /auth/users/config/sync
+#
+# version: must be 1
+# users[].password: set on create; use "<unchanged>" to keep existing password on sync
+# replace_holdings / replace_watchlists: if true, removes existing rows before import
+
+version: 1
+
+users:
+  - email: admin@example.com
+    name: Admin
+    password: admin123
+    role: admin
+    is_active: true
+    portfolio:
+      cash: 0
+      replace_holdings: false
+      replace_watchlists: false
+      holdings:
+        - isin: INE002A01018
+          quantity: 10
+          avg_buy_price: 2450.5
+          exchange: NSE
+          notes: Core holding
+        - isin: INE009A01021
+          quantity: 5
+          avg_buy_price: 3600
+          exchange: NSE
+      watchlists:
+        - name: Default
+          items:
+            - finance_instrument_id: INE467B01029
+              symbol: TCS
+              trade_company: Tata Consultancy Services Limited
+            - finance_instrument_id: INE154A01025
+              symbol: ITC
+              trade_company: ITC Limited
+
+  - email: tester@example.com
+    name: Test User
+    password: test123456
+    role: user
+    is_active: true
+    portfolio:
+      cash: 5000
+      holdings: []
+      watchlists:
+        - name: Default
+          items:
+            - finance_instrument_id: INE009A01021
+              symbol: INFY
+              trade_company: Infosys Limited
