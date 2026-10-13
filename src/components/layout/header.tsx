@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { useUIStore } from "@/store/ui-store";
 import { Button } from "@/components/ui/button";
 import { GlobalWatchlistSearch } from "@/components/layout/global-watchlist-search";
+import { AlertsBell } from "@/components/layout/alerts-bell";
 
 type MarketStatus = {
   available?: boolean;
@@ -66,6 +67,7 @@ export function Header() {
           {market.isLoading ? "NSE…" : marketLabel}
         </span>
         <GlobalWatchlistSearch className="hidden md:block" />
+        <AlertsBell />
         <Button
           variant="outline"
           size="sm"

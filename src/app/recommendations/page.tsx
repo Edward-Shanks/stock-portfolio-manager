@@ -1,14 +1,129 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ArrowDownWideNarrow, ArrowUpWideNarrow } from "lucide-react";
 import { useHoldings, useRecommendations } from "@/hooks/use-portfolio";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatINR, formatNumber } from "@/lib/utils";
+import { cn, formatINR, formatNumber } from "@/lib/utils";
 import type { Holding, Recommendation } from "@/types";
+
+type ImpactTone = "gain" | "loss" | "neutral";
+
+function toneClass(tone: ImpactTone): string {
+  if (tone === "gain") return "text-gain";
+  if (tone === "loss") return "text-loss";
+  return "text-muted-foreground";
+}
+
+/** Color LTP vs cost: above avg = gain, below = loss. */
+function ltpVsAvgTone(ltp?: number | null, avg?: number | null): ImpactTone {
+  if (ltp == null || avg == null || avg === 0) return "neutral";
+  if (ltp > avg) return "gain";
+  if (ltp < avg) return "loss";
+  return "neutral";
+}
+
+/** Sell target above LTP = upside (gain); at/below LTP = already there / negative for waiting. */
+function sellTargetTone(sell?: number | null, ltp?: number | null): ImpactTone {
+  if (sell == null || ltp == null) return "neutral";
+  if (sell > ltp) return "gain";
+  if (sell < ltp) return "loss";
+  return "neutral";
+}
+
+/** Buy target at/below LTP = attractive entry; far above market = less favorable. */
+function buyTargetTone(buy?: number | null, ltp?: number | null): ImpactTone {
+  if (buy == null || ltp == null) return "neutral";
+  if (ltp <= buy) return "gain";
+  if (ltp > buy * 1.02) return "loss";
+  return "neutral";
+}
+
+/** Lower new avg vs current avg = averaging down (gain). */
+function newAvgTone(newAvg?: number | null, avg?: number | null): ImpactTone {
+  if (newAvg == null || avg == null) return "neutral";
+  if (newAvg < avg) return "gain";
+  if (newAvg > avg) return "loss";
+  return "neutral";
+}
+
+/** RSI: oversold supportive, overbought caution. */
+function rsiTone(rsi?: number | null): ImpactTone {
+  if (rsi == null || Number.isNaN(rsi)) return "neutral";
+  if (rsi < 35) return "gain";
+  if (rsi > 65) return "loss";
+  return "neutral";
+}
+
+/** LTP vs SMA20: above trend = gain, below = loss. */
+function smaTone(sma?: number | null, ltp?: number | null): ImpactTone {
+  if (sma == null || ltp == null) return "neutral";
+  if (ltp > sma) return "gain";
+  if (ltp < sma) return "loss";
+  return "neutral";
+}
+
+function suggestedQtyTone(qty?: number | null): ImpactTone {
+  if (qty == null || qty === 0) return "neutral";
+  return qty > 0 ? "gain" : "loss";
+}
+
+/** Highlight % and ₹ tokens in reasoning with gain/loss color from surrounding words. */
+function colorizeReasoning(text: string | null | undefined): ReactNode {
+  if (!text) return null;
+  const parts = text.split(/(\d+(?:\.\d+)?%|₹[\d,]+(?:\.\d+)?)/g);
+  return parts.map((part, i) => {
+    if (/^\d+(?:\.\d+)?%$/.test(part)) {
+      const before = parts.slice(Math.max(0, i - 1), i).join(" ").toLowerCase();
+      const window = `${before} ${part}`.toLowerCase();
+      let tone: ImpactTone = "neutral";
+      if (
+        /below|loss|down|dip|drawdown|under|negative|fall|fallen|dropped/.test(window)
+      ) {
+        tone = "loss";
+      } else if (
+        /above|gain|profit|upside|rally|higher|positive|up\b|risen|rose/.test(window)
+      ) {
+        tone = "gain";
+      } else if (/threshold|within|target|zone/.test(window)) {
+        tone = "neutral";
+      }
+      return (
+        <span key={i} className={cn("font-medium tabular-nums", toneClass(tone))}>
+          {part}
+        </span>
+      );
+    }
+    if (/^₹[\d,]+(?:\.\d+)?$/.test(part)) {
+      return (
+        <span key={i} className="font-medium tabular-nums text-foreground">
+          {part}
+        </span>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+function MetricCell({
+  label,
+  value,
+  tone = "neutral",
+}: {
+  label: string;
+  value: string;
+  tone?: ImpactTone;
+}) {
+  return (
+    <div>
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className={cn("font-medium tabular-nums", toneClass(tone))}>{value}</p>
+    </div>
+  );
+}
 
 const STATUSES = [
   "SELL_NOW",
@@ -187,65 +302,71 @@ export default function RecommendationsPage() {
                     <StatusBadge status={r.status} />
                   </div>
                   <p className="text-sm text-muted-foreground">{r.company_name}</p>
-                  <p className="max-w-3xl text-sm leading-relaxed">{r.reasoning}</p>
+                  <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
+                    {colorizeReasoning(r.reasoning)}
+                  </p>
                 </div>
                 <div className="grid min-w-[240px] grid-cols-2 gap-2 text-sm sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3">
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">Qty</p>
-                    <p className="font-medium tabular-nums">
-                      {h ? formatNumber(h.quantity, 0) : "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">Avg Buy</p>
-                    <p className="font-medium tabular-nums">
-                      {h ? formatINR(h.avg_buy_price) : "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">LTP</p>
-                    <p className="font-medium tabular-nums">
-                      {h ? formatINR(h.current_price) : "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">Sell</p>
-                    <p className="font-medium tabular-nums">
-                      {formatINR(r.recommended_sell_price)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">Buy</p>
-                    <p className="font-medium tabular-nums">
-                      {formatINR(r.recommended_buy_price)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">Sug. Qty</p>
-                    <p className="font-medium tabular-nums">
-                      {r.suggested_buy_qty != null
+                  <MetricCell
+                    label="Qty"
+                    value={h ? formatNumber(h.quantity, 0) : "—"}
+                  />
+                  <MetricCell
+                    label="Avg Buy"
+                    value={h ? formatINR(h.avg_buy_price) : "—"}
+                  />
+                  <MetricCell
+                    label="LTP"
+                    value={h ? formatINR(h.current_price) : "—"}
+                    tone={ltpVsAvgTone(h?.current_price, h?.avg_buy_price)}
+                  />
+                  <MetricCell
+                    label="Sell"
+                    value={formatINR(r.recommended_sell_price)}
+                    tone={sellTargetTone(r.recommended_sell_price, h?.current_price)}
+                  />
+                  <MetricCell
+                    label="Buy"
+                    value={formatINR(r.recommended_buy_price)}
+                    tone={buyTargetTone(r.recommended_buy_price, h?.current_price)}
+                  />
+                  <MetricCell
+                    label="Sug. Qty"
+                    value={
+                      r.suggested_buy_qty != null
                         ? formatNumber(r.suggested_buy_qty, 0)
-                        : "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">New Avg</p>
-                    <p className="font-medium tabular-nums">
-                      {formatINR(r.new_avg_price)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">RSI</p>
-                    <p className="font-medium tabular-nums">
-                      {r.extras?.rsi != null ? formatNumber(Number(r.extras.rsi), 1) : "—"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-muted-foreground">SMA20</p>
-                    <p className="font-medium tabular-nums">
-                      {r.extras?.sma20 != null ? formatINR(Number(r.extras.sma20)) : "—"}
-                    </p>
-                  </div>
+                        : "—"
+                    }
+                    tone={suggestedQtyTone(r.suggested_buy_qty)}
+                  />
+                  <MetricCell
+                    label="New Avg"
+                    value={formatINR(r.new_avg_price)}
+                    tone={newAvgTone(r.new_avg_price, h?.avg_buy_price)}
+                  />
+                  <MetricCell
+                    label="RSI"
+                    value={
+                      r.extras?.rsi != null
+                        ? formatNumber(Number(r.extras.rsi), 1)
+                        : "—"
+                    }
+                    tone={rsiTone(
+                      r.extras?.rsi != null ? Number(r.extras.rsi) : null
+                    )}
+                  />
+                  <MetricCell
+                    label="SMA20"
+                    value={
+                      r.extras?.sma20 != null
+                        ? formatINR(Number(r.extras.sma20))
+                        : "—"
+                    }
+                    tone={smaTone(
+                      r.extras?.sma20 != null ? Number(r.extras.sma20) : null,
+                      h?.current_price
+                    )}
+                  />
                 </div>
               </CardContent>
             </Card>

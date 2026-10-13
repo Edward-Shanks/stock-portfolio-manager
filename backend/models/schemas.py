@@ -56,6 +56,19 @@ class HoldingOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class HoldingCreate(BaseModel):
+    """Manual one-at-a-time holding entry (Symbol → ISIN/company from master)."""
+
+    ticker: str
+    quantity: float
+    avg_buy_price: float
+    isin: str | None = None
+    company_name: str | None = None
+    exchange: str = "NSE"
+    sector: str | None = None
+    notes: str | None = None
+
+
 class HoldingUpdate(BaseModel):
     quantity: float | None = None
     avg_buy_price: float | None = None
@@ -255,6 +268,20 @@ class WatchlistImportPreviewResponse(BaseModel):
     rows: list[WatchlistImportPreviewRow]
 
 
+class WatchlistAlertOut(BaseModel):
+    id: str
+    watchlist_item_id: str
+    side: str  # BUY | SELL
+    price: float
+    label: str | None = None
+    status: str = "active"  # active | triggered | dismissed
+    triggered_at: str | None = None
+    dismissed_at: str | None = None
+    created_at: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
 class WatchlistItemOut(BaseModel):
     id: str
     ticker: str
@@ -285,6 +312,7 @@ class WatchlistItemOut(BaseModel):
     recommended_sell_price: float | None = None
     alert_buy_triggered: bool = False
     alert_sell_triggered: bool = False
+    alerts: list[WatchlistAlertOut] = []
 
     model_config = {"from_attributes": True}
 

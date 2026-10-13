@@ -1,11 +1,27 @@
 "use client";
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { History, Sparkles, TrendingUp, X } from "lucide-react";
+import { AlertTriangle, History, RefreshCw, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useBrokerInstrument } from "@/hooks/use-broker-trades";
+import {
+  analyzeStockTrades,
+  buildAiRecommendation,
+  normalizeCombinedTrades,
+} from "@/lib/trade-analytics";
 import type { TradeHistory } from "@/types";
-import { formatINR, formatNumber, formatPct, pnlClass, cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/watchlist/stock-detail/empty-state";
+import {
+  KpiCard,
+  KpiSection,
+  moneyOrDash,
+  qtyOrDash,
+} from "@/components/watchlist/stock-detail/kpi-card";
+import { RecommendationPanel } from "@/components/watchlist/stock-detail/recommendation-panel";
+import { TradeLedgerTable } from "@/components/watchlist/stock-detail/trade-ledger-table";
+import { formatINR, formatPct, pnlClass, cn } from "@/lib/utils";
 
 export type WatchlistHistoryStock = {
   ticker: string;
@@ -17,7 +33,6 @@ export type WatchlistHistoryStock = {
   recommendedSellPrice?: number | null;
 };
 
-/** NSE/BSE ISIN like INE509F01029 — not BSE scrip codes (530843.0). */
 function isRealIsin(value?: string | null) {
   return /^IN[A-Z0-9]{10}$/i.test((value || "").trim());
 }
@@ -47,316 +62,274 @@ export function StockTradeHistoryPanel({
   });
 
   const broker = useBrokerInstrument(brokerKey, { symbol: ticker });
-  const sells = portalTrades.data || [];
+  const loading = broker.isLoading || portalTrades.isLoading;
+  const holdingsTrades = portalTrades.data || [];
   const brokerData = broker.data;
-  const brokerMissing =
-    broker.isError || (!broker.isLoading && !brokerData && !!brokerKey);
+
+  const { ledger, kpis, ai } = useMemo(() => {
+    const trades = normalizeCombinedTrades({
+      brokerTimeline: brokerData?.timeline,
+      portalTrades: holdingsTrades,
+    });
+    const analyzed = analyzeStockTrades(trades, {
+      ltp: stock.ltp,
+      costBasis: "weighted_average",
+    });
+    const histBuyPrices =
+      brokerData?.timeline
+        ?.filter((t) => (t.side || "").toUpperCase() === "BUY")
+        .map((t) => t.price) || [];
+    const histSellPrices =
+      brokerData?.timeline
+        ?.filter((t) => (t.side || "").toUpperCase() === "SELL")
+        .map((t) => t.price) || [];
+    const aiRec = buildAiRecommendation({
+      ltp: stock.ltp,
+      avgBuyPrice: analyzed.kpis.avgBuyPrice ?? analyzed.kpis.openAvgCost,
+      openQty: analyzed.kpis.openQty,
+      recommendedBuy: stock.recommendedBuyPrice,
+      recommendedSell: stock.recommendedSellPrice,
+      historyBuyLow: histBuyPrices.length ? Math.min(...histBuyPrices) : null,
+      historyBuyHigh: histBuyPrices.length ? Math.max(...histBuyPrices) : null,
+      historySellLow: histSellPrices.length ? Math.min(...histSellPrices) : null,
+      historySellHigh: histSellPrices.length ? Math.max(...histSellPrices) : null,
+    });
+    return { ledger: analyzed.ledger, kpis: analyzed.kpis, ai: aiRec };
+  }, [
+    brokerData,
+    holdingsTrades,
+    stock.ltp,
+    stock.recommendedBuyPrice,
+    stock.recommendedSellPrice,
+  ]);
+
+  const retryQuotes = () => {
+    void broker.refetch();
+    void portalTrades.refetch();
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5">
       <button
         type="button"
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-        aria-label="Close history"
+        className="absolute inset-0 bg-black/55 backdrop-blur-sm"
+        aria-label="Close stock detail"
         onClick={onClose}
       />
-      <aside className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/60 bg-card shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-border/50 px-4 py-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wl-stock-dialog-title"
+        className="relative z-10 flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border/60 bg-card shadow-2xl"
+      >
+        <header className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border/50 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] sm:px-5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <History className="h-4 w-4 shrink-0 text-primary" />
-              <h2 className="font-heading truncate text-lg font-semibold">{ticker}</h2>
+              <h2
+                id="wl-stock-dialog-title"
+                className="font-heading truncate text-xl font-semibold"
+              >
+                {ticker}
+              </h2>
             </div>
             <p className="mt-0.5 truncate text-xs text-muted-foreground">
               {stock.companyName || "Stock detail"}
-              {stock.isin ? ` · ${stock.isin}` : ""}
+              {isRealIsin(stock.isin) ? ` · ${stock.isin}` : ""}
+              {" · "}
+              This account · Broker + Manual holdings + Portal sells
             </p>
           </div>
-          <button
-            type="button"
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            onClick={onClose}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
-          {/* LTP */}
-          <section className="rounded-xl border border-border/50 bg-muted/20 px-3 py-3">
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              Current LTP
-            </p>
-            <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <p className="text-2xl font-semibold tabular-nums">{formatINR(stock.ltp)}</p>
-              {stock.dayChangePercent != null && (
-                <span className={cn("text-sm tabular-nums", pnlClass(stock.dayChangePercent))}>
-                  {formatPct(stock.dayChangePercent, 2)}
-                </span>
+          <div className="flex flex-col items-center justify-center px-2 text-center sm:px-4">
+            {stock.ltp == null ? (
+              <div className="flex flex-col items-center gap-1">
+                <p className="text-sm font-medium text-muted-foreground">LTP unavailable</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-[11px]"
+                  onClick={retryQuotes}
+                >
+                  <RefreshCw className="h-3 w-3" /> Retry
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5">
+                  <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                    LTP
+                  </span>
+                  <span className="font-heading text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">
+                    {formatINR(stock.ltp)}
+                  </span>
+                  {stock.dayChangePercent != null && (
+                    <span
+                      className={cn(
+                        "text-sm font-medium tabular-nums",
+                        pnlClass(stock.dayChangePercent)
+                      )}
+                    >
+                      {formatPct(stock.dayChangePercent, 2)}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[10px] uppercase tracking-[0.12em] text-muted-foreground/80">
+                  Live market data
+                </p>
+              </>
+            )}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              onClick={onClose}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+
+        {kpis.reconciliationWarnings.length > 0 && (
+          <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200 sm:px-5">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <div className="space-y-0.5">
+              {kpis.reconciliationWarnings.map((w) => (
+                <p key={w}>{w}</p>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="grid min-h-full gap-0 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+            {/* LEFT — KPI panel */}
+            <div className="space-y-5 border-b border-border/50 p-4 sm:p-5 lg:border-b-0 lg:border-r">
+              <KpiSection title="Position & P&L">
+                <KpiCard
+                  label="Last bought"
+                  value={moneyOrDash(kpis.lastBuyPrice)}
+                  source="All trade history"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Last sell"
+                  value={moneyOrDash(kpis.lastSellPrice)}
+                  source="All trade history"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Realized P&L"
+                  value={moneyOrDash(kpis.realizedPnl, 0)}
+                  tone={kpis.realizedPnl}
+                  source="Weighted avg cost · this account"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Unrealized P&L"
+                  value={
+                    kpis.unrealizedPnl == null && kpis.openQty > 0 && stock.ltp == null
+                      ? "NA"
+                      : moneyOrDash(kpis.unrealizedPnl, 0)
+                  }
+                  tone={kpis.unrealizedPnl}
+                  sub={
+                    kpis.openQty > 0 && kpis.openAvgCost != null
+                      ? `Open ${qtyOrDash(kpis.openQty)} @ ${formatINR(kpis.openAvgCost)}`
+                      : "No open quantity"
+                  }
+                  source="(LTP − avg buy) × open qty"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Total P&L"
+                  value={moneyOrDash(kpis.totalPnl, 0)}
+                  tone={kpis.totalPnl}
+                  source="Realized + unrealized"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Open qty"
+                  value={qtyOrDash(kpis.openQty)}
+                  source="Bought − sold"
+                  loading={loading}
+                />
+              </KpiSection>
+
+              <KpiSection title="Buy Summary">
+                <KpiCard
+                  label="Total bought qty"
+                  value={qtyOrDash(kpis.buyQty)}
+                  source="All trade history"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Average buy"
+                  value={moneyOrDash(kpis.avgBuyPrice)}
+                  source="Total buy value ÷ qty"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Total buy value"
+                  value={moneyOrDash(kpis.buyValue, 0)}
+                  source="Broker + portal"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Buy trades"
+                  value={loading ? "…" : String(kpis.buyTradeCount)}
+                  source="This account"
+                  loading={loading}
+                />
+              </KpiSection>
+
+              <KpiSection title="Sell Summary">
+                <KpiCard
+                  label="Total sold qty"
+                  value={qtyOrDash(kpis.sellQty)}
+                  source="All trade history"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Average sell"
+                  value={moneyOrDash(kpis.avgSellPrice)}
+                  source="Total sell value ÷ qty"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Total sell value"
+                  value={moneyOrDash(kpis.sellValue, 0)}
+                  source="Broker + portal"
+                  loading={loading}
+                />
+                <KpiCard
+                  label="Sell trades"
+                  value={loading ? "…" : String(kpis.sellTradeCount)}
+                  source="This account"
+                  loading={loading}
+                />
+              </KpiSection>
+
+              <RecommendationPanel ai={ai} loading={loading} />
+
+              {!loading && kpis.includedTradeCount === 0 && (
+                <EmptyState
+                  title="No trade history yet"
+                  description="Import a trading file, use Holdings → Add holding, or record a sell from Holdings."
+                />
               )}
             </div>
-          </section>
 
-          {/* Market / range analytics recs (watchlist “AI” columns) */}
-          <section>
-            <div className="mb-2 flex items-center gap-2">
-              <Sparkles className="h-3.5 w-3.5 text-primary" />
-              <h3 className="text-sm font-semibold">Recommended buy / sell</h3>
+            {/* RIGHT — Trade ledger */}
+            <div className="flex min-h-[420px] flex-col p-4 sm:p-5">
+              <TradeLedgerTable rows={ledger} loading={loading} />
             </div>
-            <p className="mb-2 text-[11px] text-muted-foreground">
-              From range analytics (targets &amp; dips vs recent price history).
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <RecCard
-                label="Rec. buy"
-                price={stock.recommendedBuyPrice}
-                ltp={stock.ltp}
-                tone="buy"
-              />
-              <RecCard
-                label="Rec. sell"
-                price={stock.recommendedSellPrice}
-                ltp={stock.ltp}
-                tone="sell"
-              />
-            </div>
-          </section>
-
-          {/* History-based recs from imported trading file */}
-          <section>
-            <div className="mb-2 flex items-center gap-2">
-              <TrendingUp className="h-3.5 w-3.5 text-primary" />
-              <h3 className="text-sm font-semibold">From your trading history</h3>
-            </div>
-            {broker.isLoading && (
-              <p className="text-xs text-muted-foreground">Loading broker trades…</p>
-            )}
-            {brokerMissing && (
-              <p className="text-xs text-muted-foreground">
-                No imported broker trades for this stock yet. Import a trading file under Reports
-                → Import data.
-              </p>
-            )}
-            {brokerData && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                  <MiniStat label="Avg buy" value={formatINR(brokerData.avg_buy_price)} />
-                  <MiniStat label="Avg sell" value={formatINR(brokerData.avg_sell_price)} />
-                  <MiniStat label="Open qty" value={formatNumber(brokerData.open_qty, 0)} />
-                  <MiniStat
-                    label="Realized"
-                    value={formatINR(brokerData.realized_pnl, 0)}
-                    tone={brokerData.realized_pnl}
-                  />
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  {brokerData.recommendations.disclaimer}
-                </p>
-                <ul className="space-y-2">
-                  {brokerData.recommendations.suggestions.map((s, i) => (
-                    <li
-                      key={i}
-                      className="rounded-xl border border-border/50 bg-muted/20 px-3 py-2.5"
-                    >
-                      <p className="text-sm font-medium">
-                        {s.label}
-                        {s.price != null && (
-                          <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
-                            ~{formatINR(s.price)}
-                            {s.low != null && s.high != null
-                              ? ` (${formatINR(s.low)}–${formatINR(s.high)})`
-                              : ""}
-                          </span>
-                        )}
-                      </p>
-                      <p className="mt-1 text-[11px] text-muted-foreground">{s.reasoning}</p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-
-          {/* Broker trade timeline — dates from trading-file "Execution date and time" */}
-          <section>
-            <h3 className="mb-2 text-sm font-semibold">Broker trade history</h3>
-            <p className="mb-2 text-[11px] text-muted-foreground">
-              Execution date and time from your trading file (this account only).
-            </p>
-            {broker.isLoading && (
-              <p className="text-xs text-muted-foreground">Loading timeline…</p>
-            )}
-            {brokerData && brokerData.timeline.length === 0 && (
-              <p className="text-xs text-muted-foreground">No executions recorded.</p>
-            )}
-            {brokerData && brokerData.timeline.length > 0 && (
-              <ul className="space-y-2">
-                {brokerData.timeline.map((p, i) => (
-                  <li
-                    key={`${p.exchange_order_id}-${i}`}
-                    className="rounded-xl border border-border/50 bg-muted/20 px-3 py-2.5 text-sm"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={cn(
-                          "rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
-                          p.side === "SELL" ? "bg-loss/15 text-loss" : "bg-gain/15 text-gain"
-                        )}
-                      >
-                        {p.side}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {p.executed_at
-                          ? new Date(p.executed_at).toLocaleString("en-IN", {
-                              dateStyle: "medium",
-                              timeStyle: "short",
-                            })
-                          : "—"}
-                      </span>
-                    </div>
-                    <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
-                      <div>
-                        <p className="text-muted-foreground">Qty</p>
-                        <p className="font-medium tabular-nums">
-                          {formatNumber(p.quantity, 0)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground">Price</p>
-                        <p className="font-medium tabular-nums">{formatINR(p.price)}</p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground">{p.exchange}</p>
-                        <p className="font-medium tabular-nums">
-                          Pos {formatNumber(p.position_after, 0)}
-                        </p>
-                      </div>
-                    </div>
-                    {p.realized_pnl != null && (
-                      <p className={cn("mt-1.5 text-[11px] tabular-nums", pnlClass(p.realized_pnl))}>
-                        Realized {formatINR(p.realized_pnl, 0)}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Portal holdings sells (secondary) */}
-          <section>
-            <h3 className="mb-2 text-sm font-semibold">Portal sell records</h3>
-            <p className="mb-2 text-[11px] text-muted-foreground">
-              Sells recorded from Holdings (separate from broker file import).
-            </p>
-            {portalTrades.isLoading && (
-              <p className="text-xs text-muted-foreground">Loading…</p>
-            )}
-            {!portalTrades.isLoading && sells.length === 0 && (
-              <p className="text-xs text-muted-foreground">No portal sells for this ticker.</p>
-            )}
-            <ul className="space-y-2">
-              {sells.map((t) => (
-                <li
-                  key={t.id}
-                  className="rounded-xl border border-border/50 bg-muted/20 px-3 py-2.5 text-sm"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-md bg-loss/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-loss">
-                      {t.side}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {t.created_at
-                        ? new Date(t.created_at).toLocaleString("en-IN", {
-                            dateStyle: "medium",
-                            timeStyle: "short",
-                          })
-                        : "—"}
-                    </span>
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-                    <div>
-                      <p className="text-muted-foreground">Qty</p>
-                      <p className="font-medium tabular-nums">{formatNumber(t.quantity, 2)}</p>
-                    </div>
-                    <div>
-                      <p className="text-muted-foreground">Sell price</p>
-                      <p className="font-medium tabular-nums">{formatINR(t.price)}</p>
-                    </div>
-                    <div>
-                      <p className="text-muted-foreground">Avg buy</p>
-                      <p className="font-medium tabular-nums">{formatINR(t.avg_buy_price)}</p>
-                    </div>
-                    <div>
-                      <p className="text-muted-foreground">P&amp;L</p>
-                      <p className={cn("font-medium tabular-nums", pnlClass(t.pnl))}>
-                        {formatINR(t.pnl, 0)}
-                      </p>
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
+          </div>
         </div>
-      </aside>
-    </div>
-  );
-}
-
-function RecCard({
-  label,
-  price,
-  ltp,
-  tone,
-}: {
-  label: string;
-  price: number | null | undefined;
-  ltp: number | null | undefined;
-  tone: "buy" | "sell";
-}) {
-  const pct =
-    price != null && ltp != null && ltp !== 0 ? ((price - ltp) / ltp) * 100 : null;
-  return (
-    <div
-      className={cn(
-        "rounded-xl border px-3 py-2.5",
-        tone === "buy" ? "border-gain/30 bg-gain/5" : "border-loss/30 bg-loss/5"
-      )}
-    >
-      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p
-        className={cn(
-          "mt-0.5 text-lg font-semibold tabular-nums",
-          tone === "buy" ? "text-gain" : "text-loss"
-        )}
-      >
-        {formatINR(price)}
-      </p>
-      {pct != null && (
-        <p className={cn("text-[11px] tabular-nums", pnlClass(pct))}>
-          {formatPct(pct, 1)} vs LTP
-        </p>
-      )}
-    </div>
-  );
-}
-
-function MiniStat({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone?: number | null;
-}) {
-  return (
-    <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5">
-      <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={cn("text-sm font-medium tabular-nums", tone != null && pnlClass(tone))}>
-        {value}
-      </p>
+      </div>
     </div>
   );
 }

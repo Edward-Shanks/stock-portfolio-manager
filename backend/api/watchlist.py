@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from backend.auth.deps import get_current_user, get_user_portfolio
 from backend.database.connection import get_db
-from backend.database.models import MasterStock, User, Watchlist, WatchlistItem
+from backend.database.models import MasterStock, User, Watchlist, WatchlistAlert, WatchlistItem, utcnow
 from backend.models.schemas import WatchlistOut
 from backend.pricing.service import price_service
 from backend.services.master_lookup import resolve_master
@@ -18,6 +18,7 @@ from backend.services.master_lookup import resolve_master
 router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 
 MAX_BUCKET_SIZE = 100
+MAX_ALERTS_PER_SIDE = 5
 
 
 class WatchlistCreate(BaseModel):
@@ -49,6 +50,115 @@ class WatchlistItemMove(BaseModel):
     watchlist_id: str
 
 
+class AlertCreate(BaseModel):
+    side: str = Field(description="BUY or SELL")
+    price: float = Field(gt=0)
+    label: str | None = Field(default=None, max_length=40)
+
+
+class AlertUpdate(BaseModel):
+    price: float | None = Field(default=None, gt=0)
+    label: str | None = Field(default=None, max_length=40)
+    status: str | None = Field(default=None, description="active | triggered | dismissed")
+
+
+def _alert_out(alert: WatchlistAlert) -> dict:
+    return {
+        "id": alert.id,
+        "watchlist_item_id": alert.watchlist_item_id,
+        "side": (alert.side or "").upper(),
+        "price": alert.price,
+        "label": alert.label,
+        "status": alert.status or "active",
+        "triggered_at": alert.triggered_at.isoformat() if alert.triggered_at else None,
+        "dismissed_at": alert.dismissed_at.isoformat() if alert.dismissed_at else None,
+        "created_at": alert.created_at.isoformat() if alert.created_at else None,
+    }
+
+
+def _alive_alerts(item: WatchlistItem) -> list[WatchlistAlert]:
+    return [a for a in (item.alerts or []) if (a.status or "") != "dismissed"]
+
+
+def _sync_primary_alert_prices(item: WatchlistItem) -> None:
+    """Keep legacy alert_* columns in sync with multi-level alerts for table display."""
+    buys = [a for a in _alive_alerts(item) if (a.side or "").upper() == "BUY"]
+    sells = [a for a in _alive_alerts(item) if (a.side or "").upper() == "SELL"]
+
+    def pick_buy(xs: list[WatchlistAlert]) -> float | None:
+        if not xs:
+            return None
+        trig = [a for a in xs if a.status == "triggered"]
+        pool = trig or xs
+        return max(pool, key=lambda a: a.price).price
+
+    def pick_sell(xs: list[WatchlistAlert]) -> float | None:
+        if not xs:
+            return None
+        trig = [a for a in xs if a.status == "triggered"]
+        pool = trig or xs
+        return min(pool, key=lambda a: a.price).price
+
+    item.alert_buy_price = pick_buy(buys)
+    item.alert_sell_price = pick_sell(sells)
+
+
+def _evaluate_alerts(item: WatchlistItem, ltp: float | None) -> bool:
+    """Sticky trigger: active → triggered when LTP crosses; does not auto-clear."""
+    if ltp is None:
+        return False
+    changed = False
+    for alert in item.alerts or []:
+        if (alert.status or "") != "active":
+            continue
+        side = (alert.side or "").upper()
+        hit = (side == "BUY" and ltp <= alert.price) or (side == "SELL" and ltp >= alert.price)
+        if hit:
+            alert.status = "triggered"
+            alert.triggered_at = utcnow()
+            changed = True
+    if changed:
+        _sync_primary_alert_prices(item)
+    return changed
+
+
+def _set_legacy_side_alert(
+    db: Session, item: WatchlistItem, side: str, price: float | None
+) -> None:
+    """Map single-field alert_buy/sell patches onto multi-level alerts."""
+    side = side.upper()
+    alive = [a for a in _alive_alerts(item) if (a.side or "").upper() == side]
+    if price is None:
+        for a in alive:
+            a.status = "dismissed"
+            a.dismissed_at = utcnow()
+    elif len(alive) == 0:
+        db.add(
+            WatchlistAlert(
+                id=str(uuid.uuid4()),
+                watchlist_item_id=item.id,
+                side=side,
+                price=float(price),
+                status="active",
+            )
+        )
+    elif len(alive) == 1:
+        alive[0].price = float(price)
+        alive[0].status = "active"
+        alive[0].triggered_at = None
+        alive[0].dismissed_at = None
+    else:
+        primary = item.alert_buy_price if side == "BUY" else item.alert_sell_price
+        match = next((a for a in alive if primary is not None and a.price == primary), alive[0])
+        match.price = float(price)
+        match.status = "active"
+        match.triggered_at = None
+        match.dismissed_at = None
+    db.flush()
+    db.refresh(item)
+    _sync_primary_alert_prices(item)
+
+
 def _owned_watchlist(db: Session, watchlist_id: str, portfolio_id: str) -> Watchlist:
     wl = db.get(Watchlist, watchlist_id)
     if not wl or wl.portfolio_id != portfolio_id:
@@ -67,6 +177,13 @@ def _owned_item(db: Session, item_id: str, portfolio_id: str) -> WatchlistItem:
 
 
 def _item_base(item: WatchlistItem) -> dict:
+    alerts = [_alert_out(a) for a in _alive_alerts(item)]
+    buy_triggered = any(
+        a["side"] == "BUY" and a["status"] == "triggered" for a in alerts
+    )
+    sell_triggered = any(
+        a["side"] == "SELL" and a["status"] == "triggered" for a in alerts
+    )
     return {
         "id": item.id,
         "ticker": item.ticker,
@@ -95,8 +212,9 @@ def _item_base(item: WatchlistItem) -> dict:
         "low_all": None,
         "recommended_buy_price": None,
         "recommended_sell_price": None,
-        "alert_buy_triggered": False,
-        "alert_sell_triggered": False,
+        "alert_buy_triggered": buy_triggered,
+        "alert_sell_triggered": sell_triggered,
+        "alerts": alerts,
     }
 
 
@@ -163,11 +281,22 @@ def _apply_analytics(base: dict, item: WatchlistItem, analytics: dict | None) ->
         }
     )
     ltp = analytics.get("ltp")
-    if ltp is not None:
-        if item.alert_buy_price is not None and ltp <= item.alert_buy_price:
-            base["alert_buy_triggered"] = True
-        if item.alert_sell_price is not None and ltp >= item.alert_sell_price:
-            base["alert_sell_triggered"] = True
+    # Prefer multi-level sticky status; fall back to legacy single-price compare
+    buy_triggered = any(
+        (a.side or "").upper() == "BUY" and (a.status or "") == "triggered"
+        for a in _alive_alerts(item)
+    )
+    sell_triggered = any(
+        (a.side or "").upper() == "SELL" and (a.status or "") == "triggered"
+        for a in _alive_alerts(item)
+    )
+    if ltp is not None and not buy_triggered and item.alert_buy_price is not None:
+        buy_triggered = ltp <= item.alert_buy_price
+    if ltp is not None and not sell_triggered and item.alert_sell_price is not None:
+        sell_triggered = ltp >= item.alert_sell_price
+    base["alert_buy_triggered"] = buy_triggered
+    base["alert_sell_triggered"] = sell_triggered
+    base["alerts"] = [_alert_out(a) for a in _alive_alerts(item)]
     return base
 
 
@@ -183,6 +312,10 @@ def _enrich_item(item: WatchlistItem, db: Session, force: bool = False) -> dict:
         isin=item.isin,
         finance_instrument_id=getattr(item, "finance_instrument_id", None),
     )
+    ltp = (analytics or {}).get("ltp")
+    if _evaluate_alerts(item, ltp):
+        db.commit()
+        db.refresh(item)
     return _apply_analytics(_item_base(item), item, analytics)
 
 
@@ -211,6 +344,16 @@ def _enrich_items_parallel(
         for it in items
     ]
     analytics_map = price_service.get_range_analytics_many(pairs, db=db, force=force)
+    alert_changed = False
+    for it in items:
+        key = (it.ticker.upper(), (it.exchange or "NSE").upper())
+        ltp = (analytics_map.get(key) or {}).get("ltp")
+        if _evaluate_alerts(it, ltp):
+            alert_changed = True
+    if alert_changed:
+        db.commit()
+        for it in items:
+            db.refresh(it)
     out: list[dict] = []
     for it in items:
         key = (it.ticker.upper(), (it.exchange or "NSE").upper())
@@ -300,6 +443,179 @@ def search_watchlists(
         }
         for item in rows
     ]
+
+
+@router.get("/alerts/triggered")
+def list_triggered_alerts(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Fired buy/sell alerts across all buckets (for header inbox)."""
+    portfolio = get_user_portfolio(db, user)
+    rows = (
+        db.query(WatchlistAlert)
+        .join(WatchlistItem, WatchlistAlert.watchlist_item_id == WatchlistItem.id)
+        .join(Watchlist, WatchlistItem.watchlist_id == Watchlist.id)
+        .options(
+            joinedload(WatchlistAlert.item).joinedload(WatchlistItem.watchlist),
+        )
+        .filter(Watchlist.portfolio_id == portfolio.id)
+        .filter(WatchlistAlert.status == "triggered")
+        .order_by(WatchlistAlert.triggered_at.desc())
+        .all()
+    )
+    out = []
+    for alert in rows:
+        item = alert.item
+        wl = item.watchlist if item else None
+        out.append(
+            {
+                **_alert_out(alert),
+                "ticker": item.ticker if item else None,
+                "company_name": item.company_name if item else None,
+                "watchlist_id": item.watchlist_id if item else None,
+                "watchlist_name": wl.name if wl else None,
+                "ltp": None,
+            }
+        )
+    # Attach LTPs lightly for actionable inbox
+    if out:
+        pairs = []
+        for alert in rows:
+            item = alert.item
+            if not item:
+                continue
+            pairs.append(
+                (
+                    item.ticker,
+                    item.exchange or "NSE",
+                    getattr(item, "finance_instrument_id", None),
+                    item.isin,
+                )
+            )
+        # Unique pairs
+        seen: set[tuple] = set()
+        uniq = []
+        for p in pairs:
+            key = (p[0].upper(), (p[1] or "NSE").upper())
+            if key in seen:
+                continue
+            seen.add(key)
+            uniq.append(p)
+        analytics_map = price_service.get_range_analytics_many(uniq, db=db, force=False)
+        for row, alert in zip(out, rows):
+            item = alert.item
+            if not item:
+                continue
+            key = (item.ticker.upper(), (item.exchange or "NSE").upper())
+            row["ltp"] = (analytics_map.get(key) or {}).get("ltp")
+    return out
+
+
+@router.post("/items/{item_id}/alerts")
+def create_alert(
+    item_id: str,
+    payload: AlertCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    item = _owned_item(db, item_id, portfolio.id)
+    side = payload.side.strip().upper()
+    if side not in {"BUY", "SELL"}:
+        raise HTTPException(400, "side must be BUY or SELL")
+    alive = [a for a in _alive_alerts(item) if (a.side or "").upper() == side]
+    if len(alive) >= MAX_ALERTS_PER_SIDE:
+        raise HTTPException(400, f"Max {MAX_ALERTS_PER_SIDE} {side.lower()} alerts per stock")
+    if any(abs(a.price - payload.price) < 1e-6 for a in alive):
+        raise HTTPException(400, "An alert already exists at this price")
+
+    alert = WatchlistAlert(
+        id=str(uuid.uuid4()),
+        watchlist_item_id=item.id,
+        side=side,
+        price=float(payload.price),
+        label=(payload.label or "").strip() or None,
+        status="active",
+    )
+    db.add(alert)
+    db.flush()
+    db.refresh(item)
+    _sync_primary_alert_prices(item)
+    # Immediate evaluate if we have cached LTP
+    analytics = price_service.get_range_analytics(
+        item.ticker,
+        item.exchange or "NSE",
+        db=db,
+        force=False,
+        isin=item.isin,
+        finance_instrument_id=getattr(item, "finance_instrument_id", None),
+    )
+    _evaluate_alerts(item, (analytics or {}).get("ltp"))
+    db.commit()
+    db.refresh(alert)
+    return _alert_out(alert)
+
+
+@router.patch("/alerts/{alert_id}")
+def update_alert(
+    alert_id: str,
+    payload: AlertUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    alert = db.get(WatchlistAlert, alert_id)
+    if not alert:
+        raise HTTPException(404, "Alert not found")
+    item = _owned_item(db, alert.watchlist_item_id, portfolio.id)
+    data = payload.model_dump(exclude_unset=True)
+    if "status" in data and data["status"] is not None:
+        status = str(data["status"]).strip().lower()
+        if status not in {"active", "triggered", "dismissed"}:
+            raise HTTPException(400, "Invalid status")
+        alert.status = status
+        if status == "dismissed":
+            alert.dismissed_at = utcnow()
+        elif status == "active":
+            alert.triggered_at = None
+            alert.dismissed_at = None
+        elif status == "triggered" and not alert.triggered_at:
+            alert.triggered_at = utcnow()
+    if "price" in data and data["price"] is not None:
+        alert.price = float(data["price"])
+        if alert.status == "triggered":
+            # Editing price re-arms
+            alert.status = "active"
+            alert.triggered_at = None
+    if "label" in data:
+        label = data["label"]
+        alert.label = (label or "").strip() or None
+    db.flush()
+    db.refresh(item)
+    _sync_primary_alert_prices(item)
+    db.commit()
+    db.refresh(alert)
+    return _alert_out(alert)
+
+
+@router.delete("/alerts/{alert_id}")
+def delete_alert(
+    alert_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    portfolio = get_user_portfolio(db, user)
+    alert = db.get(WatchlistAlert, alert_id)
+    if not alert:
+        return {"ok": True, "already_deleted": True}
+    item = _owned_item(db, alert.watchlist_item_id, portfolio.id)
+    db.delete(alert)
+    db.flush()
+    db.refresh(item)
+    _sync_primary_alert_prices(item)
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/{watchlist_id}", response_model=WatchlistOut)
@@ -431,10 +747,15 @@ def add_item(
         company_name=company,
         exchange=exchange,
         notes=payload.notes,
-        alert_buy_price=payload.alert_buy_price,
-        alert_sell_price=payload.alert_sell_price,
+        alert_buy_price=None,
+        alert_sell_price=None,
     )
     db.add(item)
+    db.flush()
+    if payload.alert_buy_price is not None:
+        _set_legacy_side_alert(db, item, "BUY", payload.alert_buy_price)
+    if payload.alert_sell_price is not None:
+        _set_legacy_side_alert(db, item, "SELL", payload.alert_sell_price)
     db.commit()
     db.refresh(item)
     return _enrich_item(item, db)
@@ -450,8 +771,14 @@ def update_item(
     portfolio = get_user_portfolio(db, user)
     item = _owned_item(db, item_id, portfolio.id)
     data = payload.model_dump(exclude_unset=True)
+    buy = data.pop("alert_buy_price", ...)
+    sell = data.pop("alert_sell_price", ...)
     for k, v in data.items():
         setattr(item, k, v)
+    if buy is not ...:
+        _set_legacy_side_alert(db, item, "BUY", buy)
+    if sell is not ...:
+        _set_legacy_side_alert(db, item, "SELL", sell)
     db.commit()
     db.refresh(item)
     return _enrich_item(item, db)

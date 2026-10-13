@@ -1,9 +1,16 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDownWideNarrow, ArrowUpWideNarrow, LayoutGrid, Table2 } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  ArrowUpWideNarrow,
+  LayoutGrid,
+  Plus,
+  Table2,
+} from "lucide-react";
 import { useHoldings } from "@/hooks/use-portfolio";
 import { useUIStore } from "@/store/ui-store";
+import { AddHoldingForm } from "@/components/holdings/add-holding-form";
 import { HoldingCard } from "@/components/holdings/holding-card";
 import { HoldingsSummary } from "@/components/holdings/holdings-summary";
 import { HoldingsTable } from "@/components/holdings/holdings-table";
@@ -64,6 +71,7 @@ export default function HoldingsPage() {
   const setStatus = useUIStore((s) => s.setStatusFilter);
   const [sortField, setSortField] = useState<SortField>("company_name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [addOpen, setAddOpen] = useState(false);
 
   // Unfiltered list drives the summary card (LTP×qty / avg×qty), independent of table filters.
   const { data: allHoldings, isLoading: allLoading } = useHoldings();
@@ -98,6 +106,13 @@ export default function HoldingsPage() {
         </div>
         <div className="flex items-center gap-2">
           <Button
+            variant={addOpen ? "default" : "outline"}
+            size="sm"
+            onClick={() => setAddOpen((v) => !v)}
+          >
+            <Plus className="h-4 w-4" /> Add holding
+          </Button>
+          <Button
             variant={view === "cards" ? "default" : "outline"}
             size="sm"
             onClick={() => setView("cards")}
@@ -113,6 +128,8 @@ export default function HoldingsPage() {
           </Button>
         </div>
       </div>
+
+      <AddHoldingForm open={addOpen} onClose={() => setAddOpen(false)} />
 
       <HoldingsSummary holdings={allHoldings || []} loading={allLoading} />
 
@@ -186,7 +203,7 @@ export default function HoldingsPage() {
         <p className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">
           {status
             ? `No holdings with status ${status}. Clear the status filter or choose “All statuses” to see imported rows.`
-            : "No holdings yet. Import a broker CSV from the Import page."}
+            : "No holdings yet. Use Add holding above, or import a broker CSV from Reports."}
         </p>
       )}
 

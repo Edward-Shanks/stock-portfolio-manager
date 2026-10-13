@@ -35,12 +35,17 @@ class TradeHistoryOut(BaseModel):
     proceeds: float | None = None
     pnl: float | None = None
     notes: str | None = None
+    source: str | None = None  # portal | manual
     created_at: str | None = None
 
     model_config = {"from_attributes": True}
 
 
 def _trade_out(t: TradeHistory) -> dict:
+    src = getattr(t, "source", None)
+    if not src:
+        # Legacy rows: sells from Holdings dialog → portal; buys → manual
+        src = "manual" if (t.side or "").upper() == "BUY" else "portal"
     return {
         "id": t.id,
         "portfolio_id": t.portfolio_id,
@@ -57,6 +62,7 @@ def _trade_out(t: TradeHistory) -> dict:
         "proceeds": t.proceeds,
         "pnl": t.pnl,
         "notes": t.notes,
+        "source": src,
         "created_at": t.created_at.isoformat() if t.created_at else None,
     }
 
@@ -100,6 +106,7 @@ def record_sell(
         proceeds=proceeds,
         pnl=pnl,
         notes=(payload.notes or "").strip() or None,
+        source="portal",
     )
     db.add(trade)
 

@@ -70,6 +70,8 @@ export interface TradeHistory {
   proceeds: number | null;
   pnl: number | null;
   notes: string | null;
+  /** portal = Holdings sell; manual = Holdings Add holding / qty add */
+  source?: "portal" | "manual" | string | null;
   created_at: string | null;
 }
 
@@ -202,6 +204,27 @@ export interface SellCalcResponse {
   net_profit: number;
 }
 
+export type WatchlistAlertSide = "BUY" | "SELL";
+export type WatchlistAlertStatus = "active" | "triggered" | "dismissed";
+
+export interface WatchlistAlert {
+  id: string;
+  watchlist_item_id: string;
+  side: WatchlistAlertSide | string;
+  price: number;
+  label?: string | null;
+  status: WatchlistAlertStatus | string;
+  triggered_at?: string | null;
+  dismissed_at?: string | null;
+  created_at?: string | null;
+  /** Present on triggered-inbox payloads */
+  ticker?: string | null;
+  company_name?: string | null;
+  watchlist_id?: string | null;
+  watchlist_name?: string | null;
+  ltp?: number | null;
+}
+
 export interface WatchlistItem {
   id: string;
   ticker: string;
@@ -232,6 +255,7 @@ export interface WatchlistItem {
   recommended_sell_price: number | null;
   alert_buy_triggered?: boolean;
   alert_sell_triggered?: boolean;
+  alerts?: WatchlistAlert[];
 }
 
 export interface Watchlist {

@@ -19,6 +19,7 @@ import { useWatchlistBucket, useWatchlists } from "@/hooks/use-portfolio";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AlertLevelsCell } from "@/components/watchlist/alert-levels-cell";
 import { StockTradeHistoryPanel } from "@/components/watchlist/stock-trade-history";
 import { cn, formatINR, formatPct, formatNumber, pnlClass } from "@/lib/utils";
 import type { WatchlistItem } from "@/types";
@@ -58,62 +59,9 @@ function TickerAvatar({ ticker }: { ticker: string }) {
   );
 }
 
-function AlertPill({
-  item,
-  field,
-  triggered,
-}: {
-  item: WatchlistItem;
-  field: "alert_buy_price" | "alert_sell_price";
-  triggered?: boolean;
-}) {
-  const qc = useQueryClient();
-  const [value, setValue] = useState(item[field] != null ? String(item[field]) : "");
-
-  useEffect(() => {
-    setValue(item[field] != null ? String(item[field]) : "");
-  }, [item.id, item[field], field]);
-
-  const save = async () => {
-    const parsed = value.trim() === "" ? null : Number(value);
-    if (parsed !== null && (Number.isNaN(parsed) || parsed < 0)) {
-      toast.error("Enter a valid alert price");
-      return;
-    }
-    if (parsed === item[field] || (parsed === null && item[field] == null)) return;
-    try {
-      await api.patch(`/watchlist/items/${item.id}`, { [field]: parsed });
-      qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
-      toast.success("Alert updated");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to save alert");
-    }
-  };
-
-  return (
-    <div
-      className={cn(
-        "inline-flex h-7 max-w-full items-center gap-1 rounded-md border px-1.5",
-        triggered
-          ? "border-loss/50 bg-loss/15"
-          : "border-border/70 bg-muted/40"
-      )}
-    >
-      <input
-        className="w-[58px] min-w-0 bg-transparent text-[11px] tabular-nums outline-none placeholder:text-muted-foreground"
-        type="number"
-        placeholder="Set"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-      />
-      <Bell
-        className={cn("h-3 w-3 shrink-0", triggered ? "fill-loss text-loss" : "text-muted-foreground")}
-        aria-label={triggered ? "Alert triggered" : "Alert"}
-      />
-    </div>
-  );
+function itemHasTriggeredAlert(item: WatchlistItem) {
+  if (item.alert_buy_triggered || item.alert_sell_triggered) return true;
+  return (item.alerts || []).some((a) => a.status === "triggered");
 }
 
 export default function WatchlistPage() {
@@ -122,10 +70,12 @@ export default function WatchlistPage() {
   const searchParams = useSearchParams();
   const bucketParam = searchParams.get("bucket");
   const tickerParam = searchParams.get("ticker");
+  const filterParam = searchParams.get("filter");
 
   const { data: buckets, isLoading: loadingBuckets } = useWatchlists();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [focusTicker, setFocusTicker] = useState<string | null>(null);
+  const [triggeredOnly, setTriggeredOnly] = useState(filterParam === "triggered");
   const [ticker, setTicker] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -162,14 +112,35 @@ export default function WatchlistPage() {
   const maxItems = bucket?.max_items ?? MAX_ITEMS;
   const count = bucket?.item_count ?? items.length;
   const atLimit = count >= maxItems;
+  const triggeredCount = useMemo(
+    () => items.filter(itemHasTriggeredAlert).length,
+    [items]
+  );
+
+  useEffect(() => {
+    setTriggeredOnly(filterParam === "triggered");
+  }, [filterParam]);
+
+  const setTriggeredFilter = (on: boolean) => {
+    setTriggeredOnly(on);
+    const params = new URLSearchParams(searchParams.toString());
+    if (on) params.set("filter", "triggered");
+    else params.delete("filter");
+    const qs = params.toString();
+    router.replace(qs ? `/watchlist?${qs}` : "/watchlist", { scroll: false });
+  };
 
   const displayItems = useMemo(() => {
-    if (!focusTicker) return items;
+    let list = items;
+    if (triggeredOnly) {
+      list = list.filter(itemHasTriggeredAlert);
+    }
+    if (!focusTicker) return list;
     const needle = focusTicker.toUpperCase();
-    const match = items.filter((i) => i.ticker.toUpperCase() === needle);
-    const rest = items.filter((i) => i.ticker.toUpperCase() !== needle);
+    const match = list.filter((i) => i.ticker.toUpperCase() === needle);
+    const rest = list.filter((i) => i.ticker.toUpperCase() !== needle);
     return [...match, ...rest];
-  }, [items, focusTicker]);
+  }, [items, focusTicker, triggeredOnly]);
 
   useEffect(() => {
     if (!focusTicker || loadingBucket) return;
@@ -181,7 +152,10 @@ export default function WatchlistPage() {
 
   const clearFocus = () => {
     setFocusTicker(null);
-    router.replace("/watchlist", { scroll: false });
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("ticker");
+    const qs = params.toString();
+    router.replace(qs ? `/watchlist?${qs}` : "/watchlist", { scroll: false });
   };
 
   const activeMeta = useMemo(
@@ -477,6 +451,16 @@ export default function WatchlistPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
+              variant={triggeredOnly ? "default" : "outline"}
+              disabled={!activeId}
+              onClick={() => setTriggeredFilter(!triggeredOnly)}
+              title="Show only stocks with fired buy/sell alerts"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              Triggered{triggeredCount > 0 ? ` (${triggeredCount})` : ""}
+            </Button>
+            <Button
+              size="sm"
               variant="outline"
               disabled={!activeId}
               onClick={() => {
@@ -612,32 +596,38 @@ export default function WatchlistPage() {
                 const isFocused =
                   !!focusTicker && item.ticker.toUpperCase() === focusTicker.toUpperCase();
 
+                const openDetail = () =>
+                  setHistoryStock({
+                    ticker: item.ticker,
+                    companyName: item.company_name,
+                    isin: item.isin,
+                    ltp: item.ltp,
+                    dayChangePercent: item.day_change_percent,
+                    recommendedBuyPrice: item.recommended_buy_price,
+                    recommendedSellPrice: item.recommended_sell_price,
+                  });
+
                 return (
                   <tr
                     key={item.id}
                     id={`wl-row-${item.ticker.toUpperCase()}`}
+                    role="button"
+                    tabIndex={0}
+                    title="Open stock detail"
+                    onClick={openDetail}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openDetail();
+                      }
+                    }}
                     className={cn(
-                      "border-b border-border/30 transition-colors hover:bg-muted/20",
+                      "cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/30",
                       isFocused && "bg-primary/10 ring-1 ring-inset ring-primary/40"
                     )}
                   >
                     <td className="px-2 py-2 pl-3">
-                      <button
-                        type="button"
-                        className="flex min-w-0 max-w-full items-center gap-2 rounded-lg text-left hover:bg-accent/40"
-                        title="View LTP, recommendations & trade history"
-                        onClick={() =>
-                          setHistoryStock({
-                            ticker: item.ticker,
-                            companyName: item.company_name,
-                            isin: item.isin,
-                            ltp: item.ltp,
-                            dayChangePercent: item.day_change_percent,
-                            recommendedBuyPrice: item.recommended_buy_price,
-                            recommendedSellPrice: item.recommended_sell_price,
-                          })
-                        }
-                      >
+                      <div className="flex min-w-0 max-w-full items-center gap-2">
                         <TickerAvatar ticker={item.ticker} />
                         <div className="min-w-0">
                           <p className="font-heading truncate text-[12px] font-semibold leading-tight">
@@ -647,7 +637,7 @@ export default function WatchlistPage() {
                             {item.company_name || item.exchange}
                           </p>
                         </div>
-                      </button>
+                      </div>
                     </td>
                     <td className="px-1.5 py-2">
                       <p className="font-semibold tabular-nums">{money(item.ltp)}</p>
@@ -696,21 +686,16 @@ export default function WatchlistPage() {
                       </p>
                     </td>
                     <td className="px-1.5 py-2">
-                      <AlertPill
-                        item={item}
-                        field="alert_buy_price"
-                        triggered={item.alert_buy_triggered}
-                      />
+                      <AlertLevelsCell item={item} side="BUY" />
                     </td>
                     <td className="px-1.5 py-2">
-                      <AlertPill
-                        item={item}
-                        field="alert_sell_price"
-                        triggered={item.alert_sell_triggered}
-                      />
+                      <AlertLevelsCell item={item} side="SELL" />
                     </td>
                     <td className="px-1 py-2 pr-2">
-                      <div className="relative z-10 flex items-center justify-end gap-0.5">
+                      <div
+                        className="relative z-10 flex items-center justify-end gap-0.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {otherBuckets.length > 0 && (
                           <div
                             className="relative h-7 w-7 shrink-0 overflow-hidden rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"

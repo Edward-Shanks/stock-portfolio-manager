@@ -75,6 +75,8 @@ export function useRefreshPrices() {
       qc.invalidateQueries({ queryKey: ["holdings"] });
       qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
       qc.invalidateQueries({ queryKey: ["recommendations"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-alerts-triggered"] });
     },
   });
 }
@@ -279,12 +281,40 @@ export function useSyncMasterFromLocal() {
   });
 }
 
+export function useCreateHolding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      ticker: string;
+      quantity: number;
+      avg_buy_price: number;
+      isin?: string | null;
+      company_name?: string | null;
+      exchange?: string;
+      sector?: string | null;
+      notes?: string | null;
+    }) => api.post<Holding>("/holdings", body),
+    onSuccess: (h) => {
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["portfolio-summary"] });
+      qc.invalidateQueries({ queryKey: ["recommendations"] });
+      qc.invalidateQueries({ queryKey: ["trades"] });
+      if (h?.ticker) {
+        qc.invalidateQueries({ queryKey: ["trades", h.ticker] });
+      }
+    },
+  });
+}
+
 export function useUpdateHolding() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: Partial<Holding> }) =>
       api.patch<Holding>(`/holdings/${id}`, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["holdings"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["holdings"] });
+      qc.invalidateQueries({ queryKey: ["trades"] });
+    },
   });
 }
 

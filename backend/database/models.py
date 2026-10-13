@@ -198,11 +198,39 @@ class WatchlistItem(Base):
     company_name: Mapped[str | None] = mapped_column(String, nullable=True)
     exchange: Mapped[str] = mapped_column(String, default="NSE")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Legacy primary levels (synced from watchlist_alerts for display / back-compat)
     alert_buy_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     alert_sell_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     watchlist = relationship("Watchlist", back_populates="items")
+    alerts = relationship(
+        "WatchlistAlert",
+        back_populates="item",
+        cascade="all, delete-orphan",
+        order_by="WatchlistAlert.price",
+    )
+
+
+class WatchlistAlert(Base):
+    """Multi-level buy/sell price alerts on a watchlist stock (sticky when triggered)."""
+
+    __tablename__ = "watchlist_alerts"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    watchlist_item_id: Mapped[str] = mapped_column(
+        String, ForeignKey("watchlist_items.id", ondelete="CASCADE"), index=True
+    )
+    side: Mapped[str] = mapped_column(String, index=True)  # BUY | SELL
+    price: Mapped[float] = mapped_column(Float)
+    label: Mapped[str | None] = mapped_column(String, nullable=True)
+    # active | triggered | dismissed
+    status: Mapped[str] = mapped_column(String, default="active", index=True)
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    item = relationship("WatchlistItem", back_populates="alerts")
 
 
 class TradeHistory(Base):
@@ -225,6 +253,8 @@ class TradeHistory(Base):
     proceeds: Mapped[float | None] = mapped_column(Float, nullable=True)
     pnl: Mapped[float | None] = mapped_column(Float, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # portal = Holdings sell dialog; manual = Add holding / qty add from Holdings
+    source: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 

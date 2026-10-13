@@ -1,28 +1,38 @@
-# Watchlist stock detail panel
+# Watchlist stock detail popup
 
-Click a watchlist ticker → right drawer (`StockTradeHistoryPanel`).
+Click **any watchlist row** → centered decision-support popup.
 
-## Shows (current user’s portfolio only)
+## Layout
 
-1. **LTP** + day change (from watchlist row enrichment)
-2. **Recommended buy / sell** — range analytics (`recommended_buy_price` / `recommended_sell_price` from pricing settings)
-3. **From your trading history** — avg buy/sell + `suggest_from_history` zones via `GET /broker-trades/instruments/{isin|symbol}`
-4. **Broker trade timeline** — imported Groww-style trading file rows (SQLite `broker_trades`, scoped by `portfolio_id`)
-5. **Portal sell records** — Holdings power-button sells (`trade_history`) — secondary
+**Left — KPI panel**
+1. **Position & P&L** — LTP, last buy/sell, realized / unrealized / total P&L, open qty  
+2. **Buy Summary** — bought qty, avg buy, buy value, buy trade count  
+3. **Sell Summary** — sold qty, avg sell, sell value, sell trade count  
+4. **AI Recommendation** — buy/sell ranges, action (Buy/Add/Hold/Reduce/Sell), short rationale + disclaimer  
 
-## Mapping / dates
+**Right — Trade Ledger**
+- Bookkeeping table: Date, Type, Qty, Price, Value, Realized P&L, Notes (+ running qty/avg)  
+- Sort, filter (type / source / date range), CSV export  
+- Sources: Broker file, Manual holding (Add holding), Portal sell; near-duplicates flagged  
 
-- Timeline timestamps = trading-file column **Execution date and time** (`executed_at`)
-- Lookup: real ISIN (`INE…`) → else watchlist **ticker** (`?symbol=CUPID`)
-- Watchlist often had BSE scrip codes as “ISIN” (e.g. `530843.0`); those are healed to master ISIN on enrich
 
-## Persistence
+## Formulas (`src/lib/trade-analytics.ts`)
 
-- Broker trades stay in **SQLite per portfolio** — no YAML for trade history
-- `config/users.yaml` covers users / holdings / watchlists only (`brain/14-users-yaml-config.md`)
+- Open qty = bought − sold (weighted-average cost basis; FIFO supported in util)  
+- Realized P&L = Σ (sell price − avg cost) × qty on sells  
+- Unrealized = (LTP − open avg) × open qty  
+- Total = realized + unrealized  
+- Portal sells that match broker sells (qty/price/date) excluded from KPIs but shown in ledger  
+
+## Empty / error states
+
+- No trades → helpful empty copy  
+- LTP missing → “LTP unavailable” + Retry  
+- Reconciliation banner when duplicates / oversells detected  
 
 ## Files
 
-- `src/components/watchlist/stock-trade-history.tsx`
-- `src/app/watchlist/page.tsx` (passes isin, ltp, recommended_*)
-- `src/hooks/use-broker-trades.ts` (`useBrokerInstrument`, 404 → null)
+- `src/lib/trade-analytics.ts`  
+- `src/components/watchlist/stock-detail/{kpi-card,recommendation-panel,trade-ledger-table,empty-state}.tsx`  
+- `src/components/watchlist/stock-trade-history.tsx`  
+- `src/app/watchlist/page.tsx` (row click)  
