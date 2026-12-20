@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import { ChevronDown } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatINR, pnlClass, cn } from "@/lib/utils";
+import { ValueFlash } from "@/components/holdings/value-flash";
+import { formatINR, formatPct, pnlClass, cn } from "@/lib/utils";
 import type { Holding } from "@/types";
 
-function signedInr(value: number | null | undefined, decimals = 2): string {
+function signedInr(value: number | null | undefined, decimals = 0): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   const abs = formatINR(Math.abs(value), decimals);
   if (value > 0) return `+${abs}`;
@@ -37,7 +37,6 @@ export function computeHoldingsTotals(holdings: Holding[]) {
 
   const totalPnl = current - invested;
   const totalPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
-  // 1D % vs prior close approximation: current / (current - dayPnl) - 1
   const prior = current - dayPnl;
   const dayPct = prior > 0 ? (dayPnl / prior) * 100 : 0;
 
@@ -55,72 +54,102 @@ export function computeHoldingsTotals(holdings: Holding[]) {
 export function HoldingsSummary({
   holdings,
   loading,
+  xirr,
+  xirrLoading,
+  compact,
 }: {
   holdings: Holding[];
   loading?: boolean;
+  xirr?: number | null;
+  xirrLoading?: boolean;
+  compact?: boolean;
 }) {
   const totals = useMemo(() => computeHoldingsTotals(holdings), [holdings]);
+  const sectors = useMemo(() => {
+    const names = new Set(holdings.map((h) => (h.sector || "").trim() || "Uncategorized"));
+    return names.size;
+  }, [holdings]);
 
-  return (
-    <section className="rounded-2xl border border-border/60 bg-card/60 px-5 py-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Holdings ({loading ? "…" : totals.count})
-            <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
-          </p>
+  if (compact) {
+    return (
+      <div className="sticky top-0 z-40 -mx-4 mb-2 border-b border-border/40 bg-background px-4 py-2 shadow-sm lg:-mx-6 lg:px-6">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs font-medium text-muted-foreground">Total P&L</p>
           {loading ? (
-            <Skeleton className="mt-2 h-9 w-36" />
+            <Skeleton className="h-5 w-32" />
           ) : (
-            <p className="mt-1 font-heading text-3xl font-semibold tracking-tight tabular-nums text-foreground">
-              {formatINR(totals.current, 0)}
-            </p>
+            <ValueFlash value={totals.totalPnl} className={cn("text-sm font-semibold tabular-nums", pnlClass(totals.totalPnl))}>
+              {signedInr(totals.totalPnl)} · {formatPct(totals.totalPct)}
+            </ValueFlash>
           )}
         </div>
       </div>
+    );
+  }
 
-      <div className="mt-4 grid grid-cols-1 gap-4 border-t border-dashed border-border/70 pt-4 sm:grid-cols-3">
-        <div>
-          <p className="text-[11px] text-muted-foreground">Invested value</p>
-          {loading ? (
-            <Skeleton className="mt-1 h-6 w-24" />
-          ) : (
-            <p className="mt-0.5 text-base font-semibold tabular-nums">
-              {formatINR(totals.invested, 0)}
+  const cards = [
+    { label: "Invested", value: formatINR(totals.invested, 0), tone: null as number | null, raw: totals.invested },
+    { label: "Current Value", value: formatINR(totals.current, 0), tone: null, raw: totals.current },
+    {
+      label: "Unrealised P&L",
+      value: `${signedInr(totals.totalPnl)} · ${formatPct(totals.totalPct)}`,
+      tone: totals.totalPnl,
+      raw: totals.totalPnl,
+    },
+    {
+      label: "Day Change",
+      value: `${signedInr(totals.dayPnl)} · ${formatPct(totals.dayPct)}`,
+      tone: totals.dayPnl,
+      raw: totals.dayPnl,
+    },
+  ];
+
+  return (
+    <section className="space-y-2">
+      <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+        {cards.map((card) => (
+          <div
+            key={card.label}
+            className="rounded-2xl bg-card/80 px-4 py-3 shadow-sm shadow-black/5"
+          >
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              {card.label}
             </p>
-          )}
-        </div>
-        <div>
-          <p className="text-[11px] text-muted-foreground">1D returns</p>
-          {loading ? (
-            <Skeleton className="mt-1 h-6 w-28" />
-          ) : (
-            <p className={cn("mt-0.5 text-base font-semibold tabular-nums", pnlClass(totals.dayPnl))}>
-              {signedInr(totals.dayPnl)}
-              <span className="ml-1 text-sm font-medium">
-                ({Math.abs(totals.dayPct).toFixed(2)}%)
-              </span>
-            </p>
-          )}
-        </div>
-        <div>
-          <p className="text-[11px] text-muted-foreground">Total returns</p>
-          {loading ? (
-            <Skeleton className="mt-1 h-6 w-28" />
-          ) : (
-            <p
-              className={cn(
-                "mt-0.5 text-base font-semibold tabular-nums",
-                pnlClass(totals.totalPnl)
-              )}
-            >
-              {signedInr(totals.totalPnl)}
-              <span className="ml-1 text-sm font-medium">
-                ({Math.abs(totals.totalPct).toFixed(2)}%)
-              </span>
-            </p>
-          )}
-        </div>
+            {loading ? (
+              <Skeleton className="mt-2 h-7 w-28" />
+            ) : (
+              <ValueFlash
+                value={card.raw}
+                className={cn(
+                  "mt-1 block font-heading text-lg font-semibold tabular-nums tracking-tight",
+                  card.tone != null && pnlClass(card.tone)
+                )}
+              >
+                {card.value}
+              </ValueFlash>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 px-1 text-xs text-muted-foreground">
+        <p>
+          XIRR{" "}
+          <span className={cn("font-medium tabular-nums", xirr != null && pnlClass(xirr))}>
+            {xirrLoading ? "…" : xirr == null ? "—" : formatPct(xirr, 1)}
+          </span>
+        </p>
+        <p>
+          Holdings{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {loading ? "…" : totals.count}
+          </span>
+        </p>
+        <p>
+          Sectors{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {loading ? "…" : sectors}
+          </span>
+        </p>
       </div>
     </section>
   );

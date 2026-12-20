@@ -114,7 +114,7 @@ export function ImportPanel() {
 
   const onSyncAzure = async () => {
     try {
-      const res = await syncMaster.mutateAsync(true);
+      const res = await syncMaster.mutateAsync();
       if (res.skipped) {
         toast.message(`Master already loaded (${res.success} stocks)`);
       } else {
@@ -127,7 +127,7 @@ export function ImportPanel() {
 
   const onSyncLocal = async () => {
     try {
-      const res = await syncLocal.mutateAsync(true);
+      const res = await syncLocal.mutateAsync();
       if (res.skipped) {
         toast.message(`Master already loaded (${res.success} stocks)`);
       } else {

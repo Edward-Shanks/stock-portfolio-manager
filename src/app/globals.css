@@ -156,6 +156,20 @@ body {
   border-radius: 999px;
 }
 
+@keyframes value-flash {
+  from {
+    background-color: color-mix(in oklab, var(--primary) 28%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.value-flash {
+  border-radius: 4px;
+  animation: value-flash 150ms ease-out;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

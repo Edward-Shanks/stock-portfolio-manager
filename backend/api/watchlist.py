@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import re
+import threading
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from backend.auth.deps import get_current_user, get_user_portfolio
@@ -19,6 +20,18 @@ router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 
 MAX_BUCKET_SIZE = 100
 MAX_ALERTS_PER_SIDE = 5
+
+_bulk_add_guard = threading.Lock()
+_bulk_add_locks: dict[str, threading.Lock] = {}
+
+
+def _bulk_add_lock(portfolio_id: str) -> threading.Lock:
+    with _bulk_add_guard:
+        lock = _bulk_add_locks.get(portfolio_id)
+        if lock is None:
+            lock = threading.Lock()
+            _bulk_add_locks[portfolio_id] = lock
+        return lock
 
 
 class WatchlistCreate(BaseModel):
@@ -48,6 +61,15 @@ class WatchlistItemUpdate(BaseModel):
 
 class WatchlistItemMove(BaseModel):
     watchlist_id: str
+
+
+class BulkWatchlistItem(BaseModel):
+    ticker: str
+    bucket: str
+
+
+class BulkWatchlistAdd(BaseModel):
+    items: list[BulkWatchlistItem] = Field(min_length=1, max_length=500)
 
 
 class AlertCreate(BaseModel):
@@ -398,6 +420,117 @@ def list_watchlists(
             }
         )
     return result
+
+
+@router.post("/bulk-add")
+def bulk_add_watchlist_items(
+    payload: BulkWatchlistAdd,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Add missing holdings tickers to named buckets. Never moves or deletes existing items."""
+    portfolio = get_user_portfolio(db, user)
+    with _bulk_add_lock(portfolio.id):
+        return _bulk_add_locked(payload, db, portfolio)
+
+
+def _bulk_add_locked(payload: BulkWatchlistAdd, db: Session, portfolio) -> dict:
+    from backend.database.models import Holding
+
+    db.expire_all()
+    buckets = (
+        db.query(Watchlist)
+        .filter(Watchlist.portfolio_id == portfolio.id)
+        .all()
+    )
+    by_name = {wl.name.strip().lower(): wl for wl in buckets}
+
+    unknown = sorted(
+        {
+            item.bucket.strip()
+            for item in payload.items
+            if item.bucket.strip() and item.bucket.strip().lower() not in by_name
+        }
+    )
+    if unknown:
+        raise HTTPException(400, f"Unknown bucket: {', '.join(unknown)}")
+
+    holding_tickers = {
+        (h.ticker or "").strip().upper()
+        for h in db.query(Holding).filter(Holding.portfolio_id == portfolio.id).all()
+        if (h.ticker or "").strip()
+    }
+
+    existing_rows = (
+        db.query(WatchlistItem, Watchlist)
+        .join(Watchlist, WatchlistItem.watchlist_id == Watchlist.id)
+        .filter(Watchlist.portfolio_id == portfolio.id)
+        .all()
+    )
+    existing: dict[str, str] = {}
+    counts: dict[str, int] = {wl.id: 0 for wl in buckets}
+    for item, wl in existing_rows:
+        existing[item.ticker.strip().upper()] = wl.name
+        counts[wl.id] = counts.get(wl.id, 0) + 1
+
+    added = 0
+    skipped: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    for raw in payload.items:
+        ticker = (raw.ticker or "").strip().upper()
+        bucket_name = (raw.bucket or "").strip()
+        if not ticker or not re.fullmatch(r"[A-Z0-9&.\-]+", ticker):
+            skipped.append({"ticker": ticker or raw.ticker, "bucket": bucket_name, "reason": "invalid_ticker"})
+            continue
+        if ticker not in holding_tickers:
+            skipped.append({"ticker": ticker, "bucket": bucket_name, "reason": "not_in_holdings"})
+            continue
+        if ticker in seen:
+            skipped.append({"ticker": ticker, "bucket": bucket_name, "reason": "duplicate_in_request"})
+            continue
+        seen.add(ticker)
+        if ticker in existing:
+            skipped.append(
+                {
+                    "ticker": ticker,
+                    "bucket": existing[ticker],
+                    "reason": "already_in_watchlist",
+                }
+            )
+            continue
+        wl = by_name.get(bucket_name.lower())
+        if wl is None:
+            raise HTTPException(400, "Bucket name is required")
+        if counts.get(wl.id, 0) >= MAX_BUCKET_SIZE:
+            skipped.append({"ticker": ticker, "bucket": wl.name, "reason": "bucket_full"})
+            continue
+
+        holding = (
+            db.query(Holding)
+            .filter(
+                Holding.portfolio_id == portfolio.id,
+                func.upper(Holding.ticker) == ticker,
+            )
+            .first()
+        )
+        master = db.query(MasterStock).filter(MasterStock.symbol == ticker).first()
+        item = WatchlistItem(
+            id=str(uuid.uuid4()),
+            watchlist_id=wl.id,
+            ticker=ticker,
+            isin=(holding.isin if holding else None) or (master.isin if master else None),
+            company_name=(holding.company_name if holding else None) or (master.name if master else None),
+            exchange=((holding.exchange if holding else None) or (master.exchange if master else "NSE") or "NSE").upper(),
+        )
+        db.add(item)
+        db.flush()
+        counts[wl.id] = counts.get(wl.id, 0) + 1
+        existing[ticker] = wl.name
+        added += 1
+
+    db.commit()
+    return {"added": added, "skipped": skipped}
 
 
 @router.get("/search")

@@ -12,6 +12,7 @@ import type {
   SellCalcResponse,
   ScreenerResponse,
   SwingDeskResponse,
+  TradeHistory,
   Watchlist,
   WatchlistImportPreviewResponse,
 } from "@/types";
@@ -40,6 +41,14 @@ export function useHoldings(params?: {
     queryKey: ["holdings", params],
     queryFn: () => api.get<Holding[]>(`/holdings${qs ? `?${qs}` : ""}`),
     refetchOnMount: "always",
+  });
+}
+
+export function useTrades() {
+  return useQuery({
+    queryKey: ["trades", "holdings-xirr"],
+    queryFn: () => api.get<TradeHistory[]>("/trades?limit=500"),
+    staleTime: 60_000,
   });
 }
 
@@ -77,6 +86,22 @@ export function useRefreshPrices() {
       qc.invalidateQueries({ queryKey: ["recommendations"] });
       qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
       qc.invalidateQueries({ queryKey: ["watchlist-alerts-triggered"] });
+    },
+  });
+}
+
+export function useBulkAddWatchlist() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (items: { ticker: string; bucket: string }[]) =>
+      api.post<{
+        added: number;
+        skipped: { ticker: string; bucket: string; reason: string }[];
+      }>("/watchlist/bulk-add", { items }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["watchlists"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket"] });
+      qc.invalidateQueries({ queryKey: ["watchlist-bucket-shell"] });
     },
   });
 }
@@ -253,14 +278,14 @@ export function useMasterStatus() {
 export function useSyncMasterFromAzure() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (force = true) =>
+    mutationFn: () =>
       api.post<{
         success: number;
         failed: number;
         total: number;
         skipped?: boolean;
         source?: string;
-      }>(`/import/master/sync?force=${force}`),
+      }>("/import/master/sync?force=true"),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["master-status"] }),
   });
 }
@@ -268,7 +293,7 @@ export function useSyncMasterFromAzure() {
 export function useSyncMasterFromLocal() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (force = true) =>
+    mutationFn: () =>
       api.post<{
         success: number;
         failed: number;
@@ -276,7 +301,7 @@ export function useSyncMasterFromLocal() {
         skipped?: boolean;
         source?: string;
         path?: string;
-      }>(`/import/master/sync-local?force=${force}`),
+      }>("/import/master/sync-local?force=true"),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["master-status"] }),
   });
 }
