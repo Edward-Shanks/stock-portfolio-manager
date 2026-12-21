@@ -106,6 +106,8 @@ def score_symbol(ticker: str, exchange: str = "NSE") -> dict[str, Any]:
         "rsi_14": ind.get("rsi_14"),
         "return_1m_pct": r1,
         "return_3m_pct": r3,
+        "week52_low": fund.get("week52_low"),
+        "week52_high": fund.get("week52_high"),
         "suggested_entry_near": lv.get("support_60d"),
         "suggested_stop_loss": lv.get("suggested_stop_loss"),
         "suggested_target": lv.get("suggested_target"),

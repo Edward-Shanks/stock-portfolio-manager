@@ -19,7 +19,7 @@ import {
 import { BuyMoreCalculator, SellCalculator } from "@/components/calculators/buy-sell-calculators";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { portfolioXirr, sectorName } from "@/lib/holdings-metrics";
+import { holdingValue, portfolioXirr, sectorName } from "@/lib/holdings-metrics";
 import type { Holding } from "@/types";
 
 const GROUP_KEY = "stock-watcher-holdings-group";
@@ -43,8 +43,14 @@ function sortValue(h: Holding, field: HoldingsSortField): string | number {
   switch (field) {
     case "company_name":
       return (h.company_name || h.ticker || "").toLowerCase();
+    case "ticker":
+      return (h.ticker || "").toLowerCase();
     case "quantity":
       return h.quantity ?? 0;
+    case "avg_cost":
+      return h.avg_buy_price ?? 0;
+    case "ltp":
+      return h.current_price ?? 0;
     case "invested":
       return h.invested ?? 0;
     case "pnl":
@@ -52,9 +58,13 @@ function sortValue(h: Holding, field: HoldingsSortField): string | number {
     case "pnl_percent":
       return h.pnl_percent ?? 0;
     case "current_value":
-      return h.current_value ?? 0;
+      return h.current_value ?? holdingValue(h);
     case "day_change":
-      return h.day_change ?? 0;
+      return (Number(h.day_change) || 0) * (Number(h.quantity) || 0);
+    case "weight":
+      return holdingValue(h);
+    case "status":
+      return (h.status || "").toLowerCase();
   }
 }
 
@@ -124,6 +134,21 @@ export default function HoldingsPage() {
     return list;
   }, [filtered, sortField, sortDir]);
 
+  const onHeaderSort = (field: HoldingsSortField) => {
+    const textSort = field === "ticker" || field === "company_name" || field === "status";
+    const sameColumn =
+      sortField === field ||
+      (field === "ticker" && sortField === "company_name") ||
+      (field === "pnl" && sortField === "pnl_percent");
+    if (sameColumn) {
+      if (sortField !== field) setSortField(field);
+      setSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setSortField(field);
+    setSortDir(textSort ? "asc" : "desc");
+  };
+
   const setGroupBy = (value: HoldingsGroupBy) => {
     window.localStorage.setItem(GROUP_KEY, value);
     window.dispatchEvent(new Event("holdings-group"));
@@ -139,6 +164,7 @@ export default function HoldingsPage() {
         <div>
           <h1 className="font-heading text-2xl tracking-tight">Holdings</h1>
           <p className="text-sm text-muted-foreground">Positions, weights, and decision status</p>
+          <p className="text-xs text-muted-foreground">Weight = current value ÷ portfolio value</p>
         </div>
         <Button variant={addOpen ? "default" : "outline"} size="sm" onClick={() => setAddOpen((v) => !v)}>
           <Plus className="h-4 w-4" /> Add holding
@@ -191,6 +217,9 @@ export default function HoldingsPage() {
           density={density}
           groupBy={groupBy}
           portfolioValue={totals.current}
+          sortField={sortField}
+          sortDir={sortDir}
+          onSort={onHeaderSort}
           emptyAction={() => setAddOpen(true)}
         />
       </div>

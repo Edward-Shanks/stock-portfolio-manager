@@ -41,9 +41,21 @@ export function sectorAllocation(holdings: Holding[]): SectorSlice[] {
     .sort((a, b) => b.value - a.value);
 }
 
+export const WEIGHT_LOGIC = "Weight = current value ÷ portfolio value";
+
 export function portfolioWeight(h: Holding, totalValue: number): number {
   if (totalValue <= 0) return 0;
   return (holdingValue(h) / totalValue) * 100;
+}
+
+export function weightLogicDetail(h: Holding, totalValue: number): string {
+  const value = holdingValue(h);
+  if (totalValue <= 0) return `${WEIGHT_LOGIC}. Portfolio value is unavailable.`;
+  return `${WEIGHT_LOGIC}: ${formatWeightAmount(value)} ÷ ${formatWeightAmount(totalValue)}`;
+}
+
+function formatWeightAmount(value: number): string {
+  return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 }
 
 type CashFlow = { date: Date; amount: number };

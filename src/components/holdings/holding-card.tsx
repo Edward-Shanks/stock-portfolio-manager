@@ -5,7 +5,7 @@ import type { Holding } from "@/types";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { HoldingDetailPanel } from "@/components/holdings/holding-detail-panel";
 import { ValueFlash } from "@/components/holdings/value-flash";
-import { holdingValue, portfolioWeight } from "@/lib/holdings-metrics";
+import { holdingValue, portfolioWeight, weightLogicDetail } from "@/lib/holdings-metrics";
 import { formatINR, formatPct, pnlClass, cn } from "@/lib/utils";
 
 function signedInr(value: number | null | undefined): string {
@@ -75,7 +75,7 @@ export function HoldingCard({
         </div>
         <StatusBadge status={holding.status} />
       </div>
-      <div className="mt-3">
+      <div className="mt-3" title={weightLogicDetail(holding, portfolioValue)}>
         <div className="mb-1 flex justify-between text-[11px] text-muted-foreground">
           <span>Weight</span>
           <span className="tabular-nums">{weight.toFixed(1)}%</span>
@@ -83,6 +83,7 @@ export function HoldingCard({
         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
           <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, weight)}%` }} />
         </div>
+        <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{weightLogicDetail(holding, portfolioValue)}</p>
       </div>
       {open ? (
         <div className="mt-3 border-t border-border/30 pt-2" onClick={(e) => e.stopPropagation()}>

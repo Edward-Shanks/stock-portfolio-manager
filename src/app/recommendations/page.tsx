@@ -1,385 +1,259 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
-import { ArrowDownWideNarrow, ArrowUpWideNarrow } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useHoldings, useRecommendations } from "@/hooks/use-portfolio";
-import { Card, CardContent } from "@/components/ui/card";
-import { StatusBadge } from "@/components/ui/status-badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { cn, formatINR, formatNumber } from "@/lib/utils";
-import type { Holding, Recommendation } from "@/types";
-
-type ImpactTone = "gain" | "loss" | "neutral";
-
-function toneClass(tone: ImpactTone): string {
-  if (tone === "gain") return "text-gain";
-  if (tone === "loss") return "text-loss";
-  return "text-muted-foreground";
-}
-
-/** Color LTP vs cost: above avg = gain, below = loss. */
-function ltpVsAvgTone(ltp?: number | null, avg?: number | null): ImpactTone {
-  if (ltp == null || avg == null || avg === 0) return "neutral";
-  if (ltp > avg) return "gain";
-  if (ltp < avg) return "loss";
-  return "neutral";
-}
-
-/** Sell target above LTP = upside (gain); at/below LTP = already there / negative for waiting. */
-function sellTargetTone(sell?: number | null, ltp?: number | null): ImpactTone {
-  if (sell == null || ltp == null) return "neutral";
-  if (sell > ltp) return "gain";
-  if (sell < ltp) return "loss";
-  return "neutral";
-}
-
-/** Buy target at/below LTP = attractive entry; far above market = less favorable. */
-function buyTargetTone(buy?: number | null, ltp?: number | null): ImpactTone {
-  if (buy == null || ltp == null) return "neutral";
-  if (ltp <= buy) return "gain";
-  if (ltp > buy * 1.02) return "loss";
-  return "neutral";
-}
-
-/** Lower new avg vs current avg = averaging down (gain). */
-function newAvgTone(newAvg?: number | null, avg?: number | null): ImpactTone {
-  if (newAvg == null || avg == null) return "neutral";
-  if (newAvg < avg) return "gain";
-  if (newAvg > avg) return "loss";
-  return "neutral";
-}
-
-/** RSI: oversold supportive, overbought caution. */
-function rsiTone(rsi?: number | null): ImpactTone {
-  if (rsi == null || Number.isNaN(rsi)) return "neutral";
-  if (rsi < 35) return "gain";
-  if (rsi > 65) return "loss";
-  return "neutral";
-}
-
-/** LTP vs SMA20: above trend = gain, below = loss. */
-function smaTone(sma?: number | null, ltp?: number | null): ImpactTone {
-  if (sma == null || ltp == null) return "neutral";
-  if (ltp > sma) return "gain";
-  if (ltp < sma) return "loss";
-  return "neutral";
-}
-
-function suggestedQtyTone(qty?: number | null): ImpactTone {
-  if (qty == null || qty === 0) return "neutral";
-  return qty > 0 ? "gain" : "loss";
-}
-
-/** Highlight % and ₹ tokens in reasoning with gain/loss color from surrounding words. */
-function colorizeReasoning(text: string | null | undefined): ReactNode {
-  if (!text) return null;
-  const parts = text.split(/(\d+(?:\.\d+)?%|₹[\d,]+(?:\.\d+)?)/g);
-  return parts.map((part, i) => {
-    if (/^\d+(?:\.\d+)?%$/.test(part)) {
-      const before = parts.slice(Math.max(0, i - 1), i).join(" ").toLowerCase();
-      const window = `${before} ${part}`.toLowerCase();
-      let tone: ImpactTone = "neutral";
-      if (
-        /below|loss|down|dip|drawdown|under|negative|fall|fallen|dropped/.test(window)
-      ) {
-        tone = "loss";
-      } else if (
-        /above|gain|profit|upside|rally|higher|positive|up\b|risen|rose/.test(window)
-      ) {
-        tone = "gain";
-      } else if (/threshold|within|target|zone/.test(window)) {
-        tone = "neutral";
-      }
-      return (
-        <span key={i} className={cn("font-medium tabular-nums", toneClass(tone))}>
-          {part}
-        </span>
-      );
-    }
-    if (/^₹[\d,]+(?:\.\d+)?$/.test(part)) {
-      return (
-        <span key={i} className="font-medium tabular-nums text-foreground">
-          {part}
-        </span>
-      );
-    }
-    return <span key={i}>{part}</span>;
-  });
-}
-
-function MetricCell({
-  label,
-  value,
-  tone = "neutral",
-}: {
-  label: string;
-  value: string;
-  tone?: ImpactTone;
-}) {
-  return (
-    <div>
-      <p className="text-[11px] text-muted-foreground">{label}</p>
-      <p className={cn("font-medium tabular-nums", toneClass(tone))}>{value}</p>
-    </div>
-  );
-}
-
-const STATUSES = [
-  "SELL_NOW",
-  "WATCH",
-  "HOLD",
-  "ACCUMULATE",
-  "AVOID_ADDING",
-  "REVIEW",
-  "UNAVAILABLE",
-];
-
-type SortField =
-  | "company_name"
-  | "quantity"
-  | "avg_buy_price"
-  | "current_price"
-  | "invested"
-  | "pnl"
-  | "pnl_percent";
-
-type SortDir = "asc" | "desc";
-
-const SORT_OPTIONS: { value: SortField; label: string }[] = [
-  { value: "company_name", label: "Company name" },
-  { value: "quantity", label: "Total qty" },
-  { value: "avg_buy_price", label: "Avg buy" },
-  { value: "current_price", label: "LTP" },
-  { value: "invested", label: "Invested amount" },
-  { value: "pnl", label: "Return amount" },
-  { value: "pnl_percent", label: "Return %" },
-];
-
-function sortValue(
-  r: Recommendation,
-  h: Holding | undefined,
-  field: SortField
-): string | number {
-  switch (field) {
-    case "company_name":
-      return (r.company_name || r.ticker || "").toLowerCase();
-    case "quantity":
-      return h?.quantity ?? 0;
-    case "avg_buy_price":
-      return h?.avg_buy_price ?? 0;
-    case "current_price":
-      return h?.current_price ?? 0;
-    case "invested":
-      return h?.invested ?? 0;
-    case "pnl":
-      return h?.pnl ?? 0;
-    case "pnl_percent":
-      return h?.pnl_percent ?? 0;
-  }
-}
+import { AttentionStrip } from "@/components/recommendations/attention-strip";
+import { RecommendationDrawer } from "@/components/recommendations/recommendation-drawer";
+import { RecommendationSummary } from "@/components/recommendations/recommendation-summary";
+import { RecommendationTable } from "@/components/recommendations/recommendation-table";
+import { RecommendationToolbar } from "@/components/recommendations/recommendation-toolbar";
+import { SignalCard } from "@/components/recommendations/signal-card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  STATUS_ORDER,
+  STATUS_SEVERITY,
+  filterLabel,
+  matchesFilter,
+  sectorOf,
+  sortValue,
+  suggestedCapital,
+  type RecommendationFilter,
+  type RecommendationSortField,
+  type RecommendationViewMode,
+} from "@/lib/recommendation-view";
+import { formatINR, cn } from "@/lib/utils";
+import type { Recommendation } from "@/types";
 
 export default function RecommendationsPage() {
   const { data, isLoading } = useRecommendations();
-  const { data: holdings } = useHoldings();
+  const { data: holdings, isLoading: holdingsLoading } = useHoldings();
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
-  const [sortField, setSortField] = useState<SortField>("company_name");
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [filter, setFilter] = useState<RecommendationFilter>("ALL");
+  const [sector, setSector] = useState<string | null>(null);
+  const [sortField, setSortField] = useState<RecommendationSortField>("company_name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [view, setView] = useState<RecommendationViewMode>("cards");
+  const [grouped, setGrouped] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const holdingById = useMemo(
-    () => Object.fromEntries((holdings || []).map((h) => [h.id, h])),
+    () => Object.fromEntries((holdings || []).map((holding) => [holding.id, holding])),
     [holdings]
   );
 
-  const filtered = useMemo(() => {
+  const loading = isLoading || holdingsLoading;
+
+  const searched = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let list = [...(data || [])];
+    return (data || []).filter((rec) => {
+      const holding = holdingById[rec.holding_id];
+      if (sector && sectorOf(holding) !== sector) return false;
+      if (!q) return true;
+      return (
+        (rec.ticker || "").toLowerCase().includes(q) ||
+        (rec.company_name || "").toLowerCase().includes(q) ||
+        (holding?.isin || "").toLowerCase().includes(q) ||
+        (holding?.sector || "").toLowerCase().includes(q) ||
+        (rec.reasoning || "").toLowerCase().includes(q)
+      );
+    });
+  }, [data, holdingById, search, sector]);
 
-    if (status) {
-      list = list.filter((r) => r.status === status);
-    }
-    if (q) {
-      list = list.filter((r) => {
-        const h = holdingById[r.holding_id];
-        return (
-          (r.ticker || "").toLowerCase().includes(q) ||
-          (r.company_name || "").toLowerCase().includes(q) ||
-          (h?.isin || "").toLowerCase().includes(q) ||
-          (h?.sector || "").toLowerCase().includes(q) ||
-          (r.reasoning || "").toLowerCase().includes(q)
-        );
-      });
-    }
+  const counts = useMemo(() => {
+    const next: Record<string, number> = { ALL: searched.length };
+    for (const rec of searched) next[rec.status] = (next[rec.status] || 0) + 1;
+    return next;
+  }, [searched]);
 
+  const filtered = useMemo(() => {
+    const list = searched.filter((rec) => matchesFilter(rec, holdingById[rec.holding_id], filter));
     list.sort((a, b) => {
       const av = sortValue(a, holdingById[a.holding_id], sortField);
       const bv = sortValue(b, holdingById[b.holding_id], sortField);
-      let cmp = 0;
-      if (typeof av === "string" && typeof bv === "string") {
-        cmp = av.localeCompare(bv, "en", { sensitivity: "base" });
-      } else {
-        cmp = (av as number) - (bv as number);
-      }
+      const cmp =
+        typeof av === "string" && typeof bv === "string"
+          ? av.localeCompare(bv, "en", { sensitivity: "base" })
+          : (av as number) - (bv as number);
       return sortDir === "asc" ? cmp : -cmp;
     });
-
     return list;
-  }, [data, holdingById, search, status, sortField, sortDir]);
+  }, [searched, holdingById, filter, sortField, sortDir]);
+
+  const summary = useMemo(() => {
+    const rows = data || [];
+    return {
+      actNow: rows.filter((rec) => rec.status === "SELL_NOW" || rec.status === "REVIEW").length,
+      accumulate: rows.filter((rec) => rec.status === "ACCUMULATE").length,
+      onWatch: rows.filter((rec) => rec.status === "WATCH" || rec.status === "HOLD").length,
+      capital: rows.reduce((sum, rec) => sum + suggestedCapital(rec, holdingById[rec.holding_id]), 0),
+    };
+  }, [data, holdingById]);
+
+  const attention = useMemo(() => {
+    const ranked = [...(data || [])].sort((a, b) => {
+      const severity = (STATUS_SEVERITY[a.status] ?? 9) - (STATUS_SEVERITY[b.status] ?? 9);
+      if (severity !== 0) return severity;
+      return (holdingById[b.holding_id]?.invested || 0) - (holdingById[a.holding_id]?.invested || 0);
+    });
+    const urgent = ranked.filter((rec) => (STATUS_SEVERITY[rec.status] ?? 9) <= 3);
+    return (urgent.length >= 3 ? urgent : ranked).slice(0, 5);
+  }, [data, holdingById]);
+
+  const sectors = useMemo(() => {
+    const names = new Set((data || []).map((rec) => sectorOf(holdingById[rec.holding_id])));
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [data, holdingById]);
+
+  const groups = useMemo(() => {
+    if (!grouped) return [{ status: "", rows: filtered }];
+    const map = new Map<string, Recommendation[]>();
+    for (const status of STATUS_ORDER) map.set(status, []);
+    for (const rec of filtered) {
+      const list = map.get(rec.status) || [];
+      list.push(rec);
+      map.set(rec.status, list);
+    }
+    return [...map.entries()]
+      .filter(([, rows]) => rows.length > 0)
+      .map(([status, rows]) => ({ status, rows }));
+  }, [filtered, grouped]);
+
+  const activeChips = [
+    search.trim() ? { id: "search", label: `Search: ${search.trim()}` } : null,
+    filter !== "ALL" ? { id: "filter", label: filterLabel(filter) } : null,
+    sector ? { id: "sector", label: sector } : null,
+  ].filter((chip): chip is { id: string; label: string } => chip != null);
+
+  const resetFilters = () => {
+    setSearch("");
+    setFilter("ALL");
+    setSector(null);
+  };
+
+  const openRec = (data || []).find((rec) => rec.holding_id === openId) || null;
+  const fadeKey = `${filter}|${sector}|${search}|${sortField}|${sortDir}|${view}|${grouped}`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
-        <h1 className="font-heading text-3xl tracking-tight">
-          Recommendations
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Rule-based hold / sell / accumulate signals with reasoning
-        </p>
+        <h1 className="font-heading text-2xl tracking-tight">Recommendations</h1>
+        <p className="text-sm text-muted-foreground">Rule-based hold, sell, and accumulate signals</p>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Input
-          className="max-w-sm"
-          placeholder="Search ticker, company, ISIN, sector…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select
-          className="h-9 rounded-lg border border-border bg-background px-3 text-sm"
-          value={status || ""}
-          onChange={(e) => setStatus(e.target.value || null)}
-        >
-          <option value="">All statuses</option>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <select
-          className="h-9 rounded-lg border border-border bg-background px-3 text-sm"
-          value={sortField}
-          onChange={(e) => setSortField(e.target.value as SortField)}
-          aria-label="Sort by"
-        >
-          {SORT_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              Sort: {o.label}
-            </option>
-          ))}
-        </select>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9 gap-1.5"
-          onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
-          aria-label={sortDir === "asc" ? "Ascending" : "Descending"}
-        >
-          {sortDir === "asc" ? (
-            <ArrowUpWideNarrow className="h-4 w-4" />
-          ) : (
-            <ArrowDownWideNarrow className="h-4 w-4" />
-          )}
-          {sortDir === "asc" ? "Asc" : "Desc"}
-        </Button>
-      </div>
+      <RecommendationSummary
+        loading={loading}
+        actNow={summary.actNow}
+        accumulate={summary.accumulate}
+        onWatch={summary.onWatch}
+        capital={summary.capital}
+        active={filter}
+        onSelect={setFilter}
+      />
 
-      {isLoading && <p className="text-muted-foreground">Loading…</p>}
+      {!loading && <AttentionStrip items={attention} holdingById={holdingById} onOpen={setOpenId} />}
 
-      <div className="space-y-3">
-        {filtered.map((r) => {
-          const h = holdingById[r.holding_id];
-          return (
-            <Card key={r.holding_id}>
-              <CardContent className="flex flex-col gap-3 p-5 md:flex-row md:items-start md:justify-between">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-3">
-                    <p className="font-heading text-xl">
-                      {r.ticker || "—"}
-                    </p>
-                    <StatusBadge status={r.status} />
-                  </div>
-                  <p className="text-sm text-muted-foreground">{r.company_name}</p>
-                  <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-                    {colorizeReasoning(r.reasoning)}
-                  </p>
-                </div>
-                <div className="grid min-w-[240px] grid-cols-2 gap-2 text-sm sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3">
-                  <MetricCell
-                    label="Qty"
-                    value={h ? formatNumber(h.quantity, 0) : "—"}
-                  />
-                  <MetricCell
-                    label="Avg Buy"
-                    value={h ? formatINR(h.avg_buy_price) : "—"}
-                  />
-                  <MetricCell
-                    label="LTP"
-                    value={h ? formatINR(h.current_price) : "—"}
-                    tone={ltpVsAvgTone(h?.current_price, h?.avg_buy_price)}
-                  />
-                  <MetricCell
-                    label="Sell"
-                    value={formatINR(r.recommended_sell_price)}
-                    tone={sellTargetTone(r.recommended_sell_price, h?.current_price)}
-                  />
-                  <MetricCell
-                    label="Buy"
-                    value={formatINR(r.recommended_buy_price)}
-                    tone={buyTargetTone(r.recommended_buy_price, h?.current_price)}
-                  />
-                  <MetricCell
-                    label="Sug. Qty"
-                    value={
-                      r.suggested_buy_qty != null
-                        ? formatNumber(r.suggested_buy_qty, 0)
-                        : "—"
-                    }
-                    tone={suggestedQtyTone(r.suggested_buy_qty)}
-                  />
-                  <MetricCell
-                    label="New Avg"
-                    value={formatINR(r.new_avg_price)}
-                    tone={newAvgTone(r.new_avg_price, h?.avg_buy_price)}
-                  />
-                  <MetricCell
-                    label="RSI"
-                    value={
-                      r.extras?.rsi != null
-                        ? formatNumber(Number(r.extras.rsi), 1)
-                        : "—"
-                    }
-                    tone={rsiTone(
-                      r.extras?.rsi != null ? Number(r.extras.rsi) : null
-                    )}
-                  />
-                  <MetricCell
-                    label="SMA20"
-                    value={
-                      r.extras?.sma20 != null
-                        ? formatINR(Number(r.extras.sma20))
-                        : "—"
-                    }
-                    tone={smaTone(
-                      r.extras?.sma20 != null ? Number(r.extras.sma20) : null,
-                      h?.current_price
-                    )}
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-        {!isLoading && filtered.length === 0 && (
-          <p className="text-muted-foreground">
-            {(data || []).length === 0
-              ? "No recommendations yet. Import holdings and refresh prices."
-              : "No recommendations match your filters."}
+      <RecommendationToolbar
+        search={search}
+        onSearch={setSearch}
+        filter={filter}
+        onFilter={setFilter}
+        counts={counts}
+        sectors={sectors}
+        sector={sector}
+        onSector={setSector}
+        sortField={sortField}
+        onSortField={setSortField}
+        sortDir={sortDir}
+        onSortDir={() => setSortDir((dir) => (dir === "asc" ? "desc" : "asc"))}
+        view={view}
+        onView={setView}
+        grouped={grouped}
+        onGrouped={setGrouped}
+        activeChips={activeChips}
+        onClearChip={(id) => {
+          if (id === "search") setSearch("");
+          if (id === "filter") setFilter("ALL");
+          if (id === "sector") setSector(null);
+        }}
+      />
+
+      {loading ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Skeleton key={index} className="h-72 rounded-2xl" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-2xl bg-card/70 px-6 py-12 text-center shadow-sm shadow-black/5">
+          <p className="font-heading text-base font-semibold">
+            {(data || []).length === 0 ? "No recommendations yet" : "No recommendations match these filters"}
           </p>
-        )}
-      </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {(data || []).length === 0
+              ? "Import holdings and refresh prices to generate signals."
+              : "Clear search, status, or sector to see the full list."}
+          </p>
+          {(data || []).length > 0 && (
+            <button
+              type="button"
+              className="mt-4 rounded-2xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={resetFilters}
+            >
+              Reset filters
+            </button>
+          )}
+        </div>
+      ) : (
+        <div key={fadeKey} className="rec-fade space-y-4">
+          {groups.map((group) => {
+            const invested = group.rows.reduce((sum, rec) => sum + (holdingById[rec.holding_id]?.invested || 0), 0);
+            const closed = !!collapsed[group.status];
+            return (
+              <section key={group.status || "all"} className="space-y-3">
+                {grouped && (
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-expanded={!closed}
+                    onClick={() => setCollapsed((prev) => ({ ...prev, [group.status]: !prev[group.status] }))}
+                  >
+                    <span className="inline-flex items-center gap-2 text-sm font-medium">
+                      <ChevronDown className={cn("h-4 w-4 transition-transform", closed && "-rotate-90")} />
+                      {filterLabel(group.status as RecommendationFilter)}
+                      <span className="text-xs text-muted-foreground">{group.rows.length}</span>
+                    </span>
+                    <span className="text-xs tabular-nums text-muted-foreground">Invested {formatINR(invested, 0)}</span>
+                  </button>
+                )}
+                {!closed && view === "table" && (
+                  <RecommendationTable rows={group.rows} holdingById={holdingById} onOpen={setOpenId} />
+                )}
+                {!closed && (
+                  <div className={cn("grid gap-3", view === "table" ? "md:hidden" : "md:grid-cols-2")}>
+                    {group.rows.map((rec) => (
+                      <SignalCard
+                        key={rec.holding_id}
+                        rec={rec}
+                        holding={holdingById[rec.holding_id]}
+                        onOpen={() => setOpenId(rec.holding_id)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      <RecommendationDrawer
+        key={openId || "closed"}
+        rec={openRec}
+        holding={openRec ? holdingById[openRec.holding_id] : undefined}
+        onClose={() => setOpenId(null)}
+      />
     </div>
   );
 }

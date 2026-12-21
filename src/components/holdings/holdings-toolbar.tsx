@@ -8,12 +8,17 @@ import { cn } from "@/lib/utils";
 
 export type HoldingsSortField =
   | "company_name"
+  | "ticker"
   | "quantity"
+  | "avg_cost"
+  | "ltp"
   | "invested"
   | "pnl"
   | "pnl_percent"
   | "current_value"
-  | "day_change";
+  | "day_change"
+  | "weight"
+  | "status";
 
 export type HoldingsDensity = "comfortable" | "compact";
 export type HoldingsGroupBy = "none" | "status" | "sector";
@@ -30,12 +35,17 @@ const STATUSES = [
 
 const SORT_OPTIONS: { value: HoldingsSortField; label: string }[] = [
   { value: "company_name", label: "Company name" },
+  { value: "ticker", label: "Ticker" },
   { value: "quantity", label: "Quantity" },
+  { value: "avg_cost", label: "Avg cost" },
+  { value: "ltp", label: "LTP" },
   { value: "invested", label: "Invested" },
   { value: "current_value", label: "Current value" },
   { value: "pnl", label: "P&L amount" },
   { value: "pnl_percent", label: "P&L %" },
   { value: "day_change", label: "Day change" },
+  { value: "weight", label: "Weight" },
+  { value: "status", label: "Status" },
 ];
 
 const selectClass =

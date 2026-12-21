@@ -1,16 +1,16 @@
 "use client";
 
 import { Fragment, useMemo, useState, type KeyboardEvent } from "react";
-import { ChevronDown, Power } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Power } from "lucide-react";
 import type { Holding } from "@/types";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HoldingDetailPanel } from "@/components/holdings/holding-detail-panel";
 import { RecordSellDialog } from "@/components/holdings/record-sell-dialog";
 import { ValueFlash } from "@/components/holdings/value-flash";
-import { holdingValue, portfolioWeight, sectorName } from "@/lib/holdings-metrics";
+import { holdingValue, portfolioWeight, sectorName, WEIGHT_LOGIC, weightLogicDetail } from "@/lib/holdings-metrics";
 import { formatINR, formatNumber, formatPct, pnlClass, cn } from "@/lib/utils";
-import type { HoldingsDensity, HoldingsGroupBy } from "@/components/holdings/holdings-toolbar";
+import type { HoldingsDensity, HoldingsGroupBy, HoldingsSortField } from "@/components/holdings/holdings-toolbar";
 
 function signedInr(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return "—";
@@ -29,12 +29,82 @@ type Group = {
   pnl: number;
 };
 
+function columnActive(field: HoldingsSortField, sortField?: HoldingsSortField) {
+  if (!sortField) return false;
+  if (sortField === field) return true;
+  if (field === "ticker" && sortField === "company_name") return true;
+  if (field === "pnl" && sortField === "pnl_percent") return true;
+  return false;
+}
+
+function SortHead({
+  label,
+  field,
+  align,
+  sticky,
+  sortField,
+  sortDir,
+  onSort,
+  title,
+}: {
+  label: string;
+  field: HoldingsSortField;
+  align: "left" | "right";
+  sticky?: boolean;
+  sortField?: HoldingsSortField;
+  sortDir?: "asc" | "desc";
+  onSort?: (field: HoldingsSortField) => void;
+  title?: string;
+}) {
+  const active = columnActive(field, sortField);
+  const ariaSort = active ? (sortDir === "asc" ? "ascending" : "descending") : "none";
+  return (
+    <th
+      aria-sort={onSort ? ariaSort : undefined}
+      title={title}
+      className={cn(
+        "whitespace-nowrap px-3 py-2.5 font-semibold",
+        align === "right" ? "text-right" : "text-left",
+        sticky && "sticky left-0 z-30 bg-card/95"
+      )}
+    >
+      {onSort ? (
+        <button
+          type="button"
+          className={cn(
+            "inline-flex w-full items-center gap-1 whitespace-nowrap uppercase tracking-wide focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            align === "right" ? "justify-end" : "justify-start",
+            active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+          )}
+          onClick={() => onSort(field)}
+        >
+          {label}
+          {active ? (
+            sortDir === "asc" ? (
+              <ArrowUp className="h-3 w-3" aria-hidden />
+            ) : (
+              <ArrowDown className="h-3 w-3" aria-hidden />
+            )
+          ) : (
+            <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden />
+          )}
+        </button>
+      ) : (
+        label
+      )}
+    </th>
+  );
+}
+
 export function HoldingsTable({
   data,
   loading,
   density,
   groupBy,
   portfolioValue,
+  sortField,
+  sortDir,
+  onSort,
   emptyAction,
 }: {
   data: Holding[];
@@ -42,6 +112,9 @@ export function HoldingsTable({
   density: HoldingsDensity;
   groupBy: HoldingsGroupBy;
   portfolioValue: number;
+  sortField?: HoldingsSortField;
+  sortDir?: "asc" | "desc";
+  onSort?: (field: HoldingsSortField) => void;
   emptyAction?: () => void;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -116,16 +189,16 @@ export function HoldingsTable({
       <table className="w-full min-w-[1080px] border-collapse text-sm">
         <thead className="sticky top-0 z-20 bg-card/95 backdrop-blur">
           <tr className="text-[11px] uppercase tracking-wide text-muted-foreground">
-            <th className="sticky left-0 z-30 bg-card/95 px-3 py-2.5 text-left font-semibold">Ticker</th>
-            <th className="px-3 py-2.5 text-right font-semibold">Qty</th>
-            <th className="px-3 py-2.5 text-right font-semibold">Avg Cost</th>
-            <th className="px-3 py-2.5 text-right font-semibold">LTP</th>
-            <th className="px-3 py-2.5 text-right font-semibold">Invested</th>
-            <th className="px-3 py-2.5 text-right font-semibold">Current Value</th>
-            <th className="px-3 py-2.5 text-right font-semibold">P&L</th>
-            <th className="px-3 py-2.5 text-right font-semibold">Day Change</th>
-            <th className="px-3 py-2.5 text-right font-semibold">Weight</th>
-            <th className="px-3 py-2.5 text-left font-semibold">Status</th>
+            <SortHead label="Ticker" field="ticker" align="left" sticky sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="Qty" field="quantity" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="Avg Cost" field="avg_cost" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="LTP" field="ltp" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="Invested" field="invested" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="Current Value" field="current_value" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="P&L" field="pnl" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="Day Change" field="day_change" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+            <SortHead label="Weight" field="weight" align="right" sortField={sortField} sortDir={sortDir} onSort={onSort} title={WEIGHT_LOGIC} />
+            <SortHead label="Status" field="status" align="left" sortField={sortField} sortDir={sortDir} onSort={onSort} />
           </tr>
         </thead>
         <tbody>
@@ -216,12 +289,18 @@ export function HoldingsTable({
                               </span>
                             </ValueFlash>
                           </td>
-                          <td className={cn("text-right", pad)}>
-                            <div className="ml-auto w-16">
+                          <td className={cn("text-right", pad)} title={weightLogicDetail(h, portfolioValue)}>
+                            <div className="ml-auto w-[9.5rem]">
                               <p className="text-right text-[11px] tabular-nums">{weight.toFixed(1)}%</p>
                               <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
                                 <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, weight)}%` }} />
                               </div>
+                              <p className="mt-1 text-right text-[9px] leading-tight text-muted-foreground">
+                                {WEIGHT_LOGIC}
+                              </p>
+                              <p className="text-right text-[9px] leading-tight tabular-nums text-muted-foreground">
+                                {formatINR(holdingValue(h))} ÷ {formatINR(portfolioValue)}
+                              </p>
                             </div>
                           </td>
                           <td className={pad}>

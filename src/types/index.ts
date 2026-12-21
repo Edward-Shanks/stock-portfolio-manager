@@ -291,6 +291,8 @@ export interface ScreenerResult {
   rsi_14?: number | null;
   return_1m_pct?: number | null;
   return_3m_pct?: number | null;
+  week52_low?: number | null;
+  week52_high?: number | null;
   suggested_entry_near?: number | null;
   suggested_stop_loss?: number | null;
   suggested_target?: number | null;

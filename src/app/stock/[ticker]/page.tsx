@@ -170,10 +170,10 @@ function AnalystContent() {
             {error instanceof Error ? error.message : "Failed to load analyst report"}
           </p>
           <Link
-            href="/swing"
+            href="/trade-lab?stage=plan"
             className="inline-flex h-8 items-center justify-center rounded-2xl border border-border px-3 text-sm hover:bg-muted"
           >
-            Back to Swing Desk
+            Back to Trade Lab
           </Link>
         </CardContent>
       </Card>
@@ -189,10 +189,10 @@ function AnalystContent() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link
-            href="/swing"
+            href="/trade-lab?stage=plan"
             className="mb-2 inline-flex h-7 items-center gap-1 rounded-2xl px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            <ArrowLeft className="h-4 w-4" /> Swing Desk
+            <ArrowLeft className="h-4 w-4" /> Trade Lab
           </Link>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-heading text-3xl tracking-tight">{data.ticker}</h1>
