@@ -54,7 +54,7 @@ def init_db() -> None:
                 id=str(uuid.uuid4()),
                 email="admin@example.com",
                 name="Admin",
-                password_hash=hash_password("admin123"),
+                password_hash=hash_password("user123"),
                 role="admin",
                 is_active=True,
             )

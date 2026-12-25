@@ -295,7 +295,7 @@ Stock Watcher Portal
 
 ## 6.2 Sign In (`pages/login.html` / `assets/js/pages/login.js`)
 - **API:** `POST /auth/login` with `{ email, password }`.
-- **Form:** Email (`required`), Password (`required`), **Sign in** button, link to `register.html`, dev account hints (`admin@example.com / admin123`, `tester@example.com / test123456`).
+- **Form:** Email (`required`), Password (`required`), **Sign in** button, link to `register.html`, dev account hints (`user@example.com / user123`).
 - **Behavior:** Saves `{ access_token, user }` via `SWStore.setSession()` and redirects to `../index.html`.
 
 ## 6.3 Register (`pages/register.html` / `assets/js/pages/register.js`)
@@ -541,7 +541,7 @@ Summary of all 15 SQLite tables:
 - **Password Hashing:** `bcrypt.hashpw` / `bcrypt.checkpw`.
 - **Token:** HS256 JWT (`STOCK_WATCHER_SECRET` env var, dev fallback string), default expiry `168` hours (`7 days`, configurable via `STOCK_WATCHER_TOKEN_HOURS`).
 - **RBAC:** `get_current_user` protects all user routes; `require_admin` restricts `/auth/users*` and `/auth/users/config/*`.
-- **Default Seed:** On empty DB, `init_db()` creates `admin@example.com` / `admin123` (`role="admin"`).
+- **Default Seed:** On empty DB, `init_db()` creates `user@example.com` / `user123` (`role="user"`).
 
 ## 8.5 External Integrations
 | Service | Purpose | Method | Auth | Fallback |

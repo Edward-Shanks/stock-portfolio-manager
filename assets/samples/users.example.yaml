@@ -4,10 +4,10 @@
 version: 1
 
 users:
-  - email: admin@example.com
-    name: Admin
-    password: admin123
-    role: admin
+  - email: user@example.com
+    name: user
+    password: user123
+    role: user
     is_active: true
     portfolio:
       cash: 0

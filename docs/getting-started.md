@@ -30,7 +30,7 @@ npm run backend
 npm run dev
 ```
 
-6. Open http://localhost:3005/login — default admin `admin@example.com` / `admin123`.
+6. Open http://localhost:3005/login —
 
 If a port is in use, kill that process and reuse the `.env` ports — do not invent new ones without updating `.env`.
 

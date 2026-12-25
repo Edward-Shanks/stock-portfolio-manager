@@ -8,7 +8,7 @@
 ## Auth
 
 1. Open `http://localhost:3005/login` (or your `FRONTEND_PORT`)
-2. Default admin: `admin@example.com` / `admin123` (seeded on first backend boot)
+2. Default admin: `user@example.com` / `user123` (seeded on first backend boot)
 3. Register creates a new user with their own empty portfolio
 4. Admins manage users under Settings → Users
 

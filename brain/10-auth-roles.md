@@ -6,7 +6,7 @@
 
 ## Default seed
 - Email: `admin@example.com`
-- Password: `admin123`
+- Password: `user123`
 - Created on first `init_db` when no users exist
 - Legacy `primary` portfolio / `default` settings are attached to this admin
 
