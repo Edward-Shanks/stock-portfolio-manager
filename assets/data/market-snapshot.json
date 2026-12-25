@@ -1,0 +1,6 @@
+{
+  "source": "github-snapshot",
+  "updated_at": null,
+  "note": "Public market snapshot only (no user data). Updated by .github/workflows/market-data.yml when enabled.",
+  "quotes": {}
+}

@@ -1,112 +1,28 @@
 # Stock Watcher
 
-Premium **local-first** Indian equity portfolio decision-support dashboard.
+**GitHub Pages–ready** Indian equity portfolio management and decision-support portal — runs **100% in the browser** with IndexedDB, YAML backup/restore, and zero backend servers required.
 
-Not a trading app — no order execution. Multi-user (admin/user) with isolated portfolios. SQLite on disk.
+## Live Architecture (Static / GitHub Pages)
 
-## Stack
+- **Frontend:** Vanilla HTML5, CSS3, ES6+ JS (`index.html`, `404.html`, `pages/*.html`, `assets/`)
+- **Browser Database:** IndexedDB (`StockWatcherDB` v1, 15 object stores mirroring the legacy SQLAlchemy schema)
+- **Business Logic:** Modular JS services (`assets/js/core/`, `assets/js/services/`) ported directly from the Python reference backend
+- **Backups:** Zero-dependency YAML export/preview/import + Full JSON backup/restore
+- **CI/CD:** GitHub Actions workflows for static deployment, automated tests, and scheduled public market snapshots
+- **Legacy Reference:** Original FastAPI backend kept intact in `backend/` for reference/local use (excluded from GitHub Pages builds)
 
-- **Frontend:** Next.js 16, TypeScript, Tailwind CSS 4, TanStack Query/Table, Zustand, Recharts, Framer Motion
-- **Backend:** FastAPI, SQLAlchemy, SQLite, yfinance, mfapi.in
-- **Schema mirror:** `prisma/schema.prisma`
+## Deploy to GitHub Pages
 
-## Prerequisites
+1. Push this repo to GitHub (`main` branch).
+2. Go to **Settings → Pages → Source → GitHub Actions**.
+3. Wait for `.github/workflows/deploy.yml` to succeed.
+4. Open `https://<USERNAME>.github.io/<REPOSITORY>/`.
 
-- **Node.js 20+**
-- **Python 3.11+**
-- Ports configured in **`.env`** (defaults: frontend **3005**, backend **8005**)
+See [docs/GITHUB_PAGES_DEPLOYMENT.md](docs/GITHUB_PAGES_DEPLOYMENT.md) for full details, workflows, YAML format, and limitations.
 
-## Ports (`.env` only)
+## Important Limitations
 
-Change ports in the project root `.env` (see `.env.example`):
-
-```env
-FRONTEND_PORT=3005
-BACKEND_PORT=8005
-BACKEND_HOST=127.0.0.1
-PORT=3005
-NEXT_PUBLIC_API_URL=http://127.0.0.1:8005
-```
-
-- `PORT` / `FRONTEND_PORT` → Next.js (`npm run dev`)
-- `BACKEND_PORT` / `BACKEND_HOST` → FastAPI (`npm run backend`)
-- `NEXT_PUBLIC_API_URL` → browser API calls
-- CORS allows `http://localhost:${FRONTEND_PORT}` automatically
-
-## How to run (Windows PowerShell)
-
-Open **two terminals** from the repo root.
-
-### 1. Backend
-
-First-time setup:
-
-```powershell
-python -m venv .\backend\.venv
-.\backend\.venv\Scripts\pip.exe install -r .\backend\requirements.txt
-```
-
-> PowerShell tip: use `.\backend\...` (leading `.\`).
-
-Start API (reads `BACKEND_PORT` from `.env`):
-
-```powershell
-npm run backend
-```
-
-- API: http://127.0.0.1:8005  
-- Docs: http://127.0.0.1:8005/docs  
-
-If the port is busy, kill that process and reuse the same port from `.env`.
-
-### 2. Frontend
-
-```powershell
-npm install
-npm run dev
-```
-
-- App: http://localhost:3005  
-
-### 3. Login & first data
-
-1. Open http://localhost:3005/login  
-2. Default admin: `admin@example.com` / `admin123`  
-3. Ensure NSE master is Ready (Reports → Import)  
-4. Import holdings CSV  
-5. Click **Refresh Prices**
-
-Optional Azure NSE master vars: `.env.example` and `brain/11-azure-nse-master.md`.
-
-**Users YAML:** Copy `config/users.example.yaml` → `config/users.yaml` (gitignored). Admin → Settings → **Users config (YAML)** to sync, export, or upload. See `brain/14-users-yaml-config.md`.
-
-## Features
-
-| Area | What you get |
-|------|----------------|
-| Overview | KPI cards, sector / industry / market-cap charts, top movers |
-| Holdings | Card + dense table, buy/sell calculators |
-| Recommendations | Statuses with RSI & SMA20 |
-| Screener | Rank tickers / watchlist by research score |
-| Swing Desk | Daily 1–7 day swing cards: buy zone, −2.5% stop, +2/+3/+5% book levels (click card → full analyst report) |
-| Stock report | `/stock/TICKER` — technical + fundamental scores, peers, news, buy/sell explanation |
-| Watchlist | Buckets, H/L ranges, alerts |
-| Reports | Import + CSV / Excel / PDF |
-| Settings | Thresholds, cache TTL, cash; admin users; **YAML** sync for users/holdings/watchlists |
-
-## Architecture
-
-```
-Next.js (:FRONTEND_PORT)  →  FastAPI (:BACKEND_PORT)  →  SQLite (data/stock_watcher.db)
-                                      ↓
-                    NSE status + India LTP (NSE/Groww) → Yahoo + mfapi.in
-                                      ↓
-                        RecommendationEngine + research technicals
-```
-
-Live quotes prefer India sources when `PREFER_NSE_QUOTES=true` (see `brain/16-india-market-nse.md`). Header shows NSE Open/Closed.
-
-## Project layout
-
-See `brain/` for architecture notes. Keep `/brain` — never delete it.  
-Run notes: `docs/getting-started.md`
+- **Local Profiles Only:** Without a backend server, profiles isolate data inside your browser's IndexedDB (optional PIN is casual privacy only, not server-side security).
+- **Device-Specific Storage:** Use **Settings → Export users.yaml** or **Full JSON Backup** to back up or transfer data between devices.
+- **Market Data & CORS:** NSE India, Groww, and Yahoo Finance block direct browser CORS requests. The portal uses the public snapshot (`assets/data/market-snapshot.json`, updated by `.github/workflows/market-data.yml`), `mfapi.in` for mutual funds, and IndexedDB cache. Prices are never fabricated.
+- **Privacy:** Never commit `.env`, `config/users.yaml`, or `data/*.db` to a public repository.

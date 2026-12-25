@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Redirecting — Stock Watcher</title>
+  <script>
+    (function () {
+      var p = window.location.pathname || "/";
+      var map = {
+        "/holdings": "pages/holdings.html",
+        "/recommendations": "pages/recommendations.html",
+        "/trade-lab": "pages/trade-lab.html",
+        "/screener": "pages/trade-lab.html?stage=discover",
+        "/swing": "pages/trade-lab.html?stage=plan",
+        "/watchlist": "pages/watchlist.html",
+        "/reports": "pages/reports.html",
+        "/reports/import": "pages/reports-import.html",
+        "/reports/export": "pages/reports-export.html",
+        "/reports/history": "pages/reports-history.html",
+        "/import": "pages/reports-import.html",
+        "/settings": "pages/settings.html",
+        "/login": "pages/login.html",
+        "/register": "pages/register.html"
+      };
+      var segments = p.split("/").filter(Boolean);
+      // Detect repo base on GitHub Pages (/REPO/...)
+      var base = segments.length > 0 && p.indexOf("/pages/") === -1 && !map["/" + segments[0]]
+        ? "/" + segments[0]
+        : "";
+      var rel = base ? p.slice(base.length) : p;
+      rel = rel.replace(/\/+$/, "") || "/";
+      var dest = map[rel] || "index.html";
+      window.location.replace(base + "/" + dest + window.location.search);
+    })();
+  </script>
+</head>
+<body style="font-family:system-ui,sans-serif;padding:40px;text-align:center;color:#94a3b8;background:#0b1116">
+  Redirecting to Stock Watcher… <a href="./index.html" style="color:#ea580c">Click here</a> if not redirected.
+</body>
+</html>

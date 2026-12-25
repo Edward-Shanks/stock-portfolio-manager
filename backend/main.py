@@ -15,6 +15,8 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv(ROOT / ".env")
 
@@ -44,8 +46,8 @@ logger = logging.getLogger("stock_watcher")
 def _cors_origins() -> list[str]:
     explicit = os.getenv("FRONTEND_ORIGIN", "").strip()
     port = os.getenv("FRONTEND_PORT", "3005").strip() or "3005"
-    # Include common local ports (dev often runs 3000 while .env defaults to 3005)
-    ports = {port, "3000", "3005"}
+    backend_port = os.getenv("BACKEND_PORT", "8005").strip() or "8005"
+    ports = {port, backend_port, "3000", "3005", "5500", "8000", "8005"}
     origins: list[str] = []
     for p in ports:
         origins.extend([f"http://localhost:{p}", f"http://127.0.0.1:{p}"])
@@ -103,3 +105,70 @@ app.include_router(market.router)
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+# Serve HTML portal static assets & pages
+ASSETS_DIR = ROOT / "assets"
+PAGES_DIR = ROOT / "pages"
+if ASSETS_DIR.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
+if PAGES_DIR.is_dir():
+    app.mount("/pages", StaticFiles(directory=str(PAGES_DIR), html=True), name="pages")
+
+
+@app.get("/")
+def serve_home():
+    index_file = ROOT / "index.html"
+    if index_file.is_file():
+        return FileResponse(str(index_file))
+    return {"status": "ok", "message": "Stock Watcher API"}
+
+
+# Friendly redirects from old Next.js routes to HTML pages
+@app.get("/login")
+def _redir_login():
+    return RedirectResponse("/pages/login.html")
+
+
+@app.get("/register")
+def _redir_register():
+    return RedirectResponse("/pages/register.html")
+
+
+@app.get("/portfolio")
+def _redir_portfolio():
+    return RedirectResponse("/")
+
+
+@app.get("/import")
+def _redir_import():
+    return RedirectResponse("/pages/reports-import.html")
+
+
+@app.get("/screener")
+def _redir_screener():
+    return RedirectResponse("/pages/trade-lab.html?stage=discover")
+
+
+@app.get("/swing")
+def _redir_swing():
+    return RedirectResponse("/pages/trade-lab.html?stage=plan")
+
+
+@app.get("/stock/{ticker}")
+def _redir_stock(ticker: str):
+    return RedirectResponse(f"/pages/stock.html?ticker={ticker}")
+
+
+for _route, _page in [
+    ("/holdings", "/pages/holdings.html"),
+    ("/recommendations", "/pages/recommendations.html"),
+    ("/trade-lab", "/pages/trade-lab.html"),
+    ("/watchlist", "/pages/watchlist.html"),
+    ("/reports", "/pages/reports.html"),
+    ("/reports/import", "/pages/reports-import.html"),
+    ("/reports/export", "/pages/reports-export.html"),
+    ("/reports/history", "/pages/reports-history.html"),
+    ("/settings", "/pages/settings.html"),
+]:
+    app.add_api_route(_route, lambda p=_page: RedirectResponse(p), methods=["GET"])

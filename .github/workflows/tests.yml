@@ -1,0 +1,25 @@
+name: Tests & Syntax Validation
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+jobs:
+  js-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check JS syntax
+        run: find assets/js -name "*.js" -print0 | xargs -0 -n1 node --check
+      - name: Run JS business logic tests
+        run: node scripts/test_js_services.mjs
+      - name: Ensure no localhost URLs in frontend JS
+        run: |
+          if grep -rnE "127\.0\.0\.1|localhost:" assets/js index.html pages/; then
+            echo "ERROR: Found localhost reference in static frontend!"
+            exit 1
+          fi

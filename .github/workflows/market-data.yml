@@ -1,0 +1,34 @@
+name: Refresh Public Market Snapshot
+
+on:
+  schedule:
+    # Weekdays at 10:30 UTC (16:00 IST, after NSE close)
+    - cron: "30 10 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install yfinance
+        run: pip install --quiet yfinance pandas
+      - name: Generate public snapshot JSON
+        run: python scripts/generate_market_snapshot.py
+      - name: Commit updated snapshot if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add assets/data/market-snapshot.json
+          if git diff --staged --quiet; then
+            echo "No snapshot changes."
+          else
+            git commit -m "chore: update public market snapshot"
+            git push
+          fi
